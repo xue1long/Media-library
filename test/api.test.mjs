@@ -161,3 +161,28 @@ test('bootstrap 走 gzip + ETag，刷新时 304', async () => {
   const second = await api('/api/bootstrap', { headers: { 'If-None-Match': etag } });
   assert.equal(second.status, 304);
 });
+
+test('种子素材的提示词、署名与授权不会被字段契约吞掉', async () => {
+  // 这三项曾经因为表结构缺列而静默丢失：界面按 if (a.prompt) 渲染，少了就是整块消失。
+  const seeded = await startServer({
+    port: 0, libraryDir: path.join(tmp, 'library-seed'), eagleDir: eagle, seed: true, root: process.cwd()
+  });
+  try {
+    const base = 'http://127.0.0.1:' + seeded.port;
+    const boot = await (await fetch(base + '/api/bootstrap')).json();
+    const withPrompt = boot.assets.filter((a) => a.prompt);
+    assert.ok(withPrompt.length >= 10, '提示词必须完整落库，实际 ' + withPrompt.length + ' 条');
+    assert.ok(withPrompt.every((a) => a.credit && a.license), 'CC BY 素材的署名与授权必须保留');
+
+    const one = withPrompt[0];
+    const patched = await fetch(base + '/api/assets/' + one.id, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '改过的提示词' })
+    });
+    assert.equal(patched.status, 200);
+    assert.equal((await patched.json()).prompt, '改过的提示词');
+  } finally {
+    await seeded.close();
+  }
+});

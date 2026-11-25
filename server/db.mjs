@@ -21,7 +21,7 @@ export const DERIVED_FIELDS = [
 ];
 export const HUMAN_FIELDS = [
   'title', 'collection', 'tags', 'desc', 'source', 'status', 'version',
-  'author', 'uses', 'lastUsed', 'favorite', 'pages', 'duration'
+  'author', 'uses', 'lastUsed', 'favorite', 'pages', 'duration', 'prompt'
 ];
 
 const JSON_FIELDS = new Set(['tags', 'frames', 'origin', 'dirty']);
@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS assets (
   duration TEXT,
   desc TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT '来源不明',
+  prompt TEXT,
+  credit TEXT,
+  license TEXT,
   art INTEGER,
   frames TEXT NOT NULL DEFAULT '[]',
   src TEXT,
@@ -76,8 +79,17 @@ export function openDb(libraryDir) {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  ensureColumns(db);
   if (metaGet(db, 'schemaVersion') === null) metaSet(db, 'schemaVersion', String(SCHEMA_VERSION));
   return db;
+}
+
+/** 字段只增不删（管理架构 10.3）：老库补列，不重建表。 */
+function ensureColumns(db) {
+  const have = new Set(db.prepare('PRAGMA table_info(assets)').all().map((r) => r.name));
+  for (const [name, type] of [['prompt', 'TEXT'], ['credit', 'TEXT'], ['license', 'TEXT']]) {
+    if (!have.has(name)) db.exec(`ALTER TABLE assets ADD COLUMN ${name} ${type}`);
+  }
 }
 
 export function metaGet(db, key) {  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key);
