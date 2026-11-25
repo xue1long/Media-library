@@ -1,0 +1,23 @@
+# Atlas 素材库
+
+本地个人素材库：静态前端 + 本地服务端（Node 24，`node:sqlite`，唯一依赖 `sharp`）。元数据在 SQLite，原图只读引用 `E:\学龙.library`，不复制字节。
+
+## 运行
+
+```bash
+npm install        # 只装 sharp（缩略图生成用）
+npm start          # http://127.0.0.1:7788
+npm test           # 后端接口与扫描的 6 个用例
+npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
+```
+
+端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。
+
+不能用 `file://` 直接打开页面：数据在服务端。服务没起时页面会显示"本地服务未启动"。
+
+## 结构
+
+- `server/`：`db.mjs`（唯一的 SQLite 写入口）· `scan.mjs`（Eagle 导入）· `thumbs.mjs`（缩略图派生）· `api.mjs`（REST）· `index.mjs`（静态 + 启动）· `seed.mjs`（样本素材）
+- `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
+- `docs/adr/0004-server-backed-library.md`：为什么从浏览器 IndexedDB 改成服务端（取代 ADR 0003）
+- `CONTEXT.md`：词表；`docs/`：素材管理架构与治理方案

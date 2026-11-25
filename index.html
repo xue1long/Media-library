@@ -262,7 +262,7 @@
       <input type="file" id="fileInput" accept="image/*,video/*,.pdf,.doc,.docx,.md,.txt" multiple hidden>
     </div>
     <div id="fileList" style="display:flex;flex-direction:column;gap:6px;"></div>
-    <label class="check-row merge-row"><input type="checkbox" id="mergeUpload"> 多个图片合并为一个多图素材</label>
+    <label class="check-row merge-row" title="多图素材上传待接入，第一版一文件一素材"><input type="checkbox" id="mergeUpload" disabled> 多个图片合并为一个多图素材</label>
   </div>
   <div class="modal-foot">
     <button class="btn btn-secondary btn-sm" id="uploadCancel">取消</button>
@@ -270,7 +270,8 @@
   </div>
 </div>
 
-<button class="agent-fab" id="agentFab" aria-expanded="false" aria-controls="agentPanel">
+<!-- Agent 面板是关键词假回复的原型，第一版隐藏（ADR 0004）：真会话接进来再打开。 -->
+<button class="agent-fab" id="agentFab" aria-expanded="false" aria-controls="agentPanel" hidden style="display:none">
   <span class="pulse"></span>
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l1.6 3.4L17 9l-3.4 1.6L12 14l-1.6-3.4L7 9l3.4-1.6Z"/><path d="M18 15l.9 1.9L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-1.1Z"/></svg>
   素材 Agent

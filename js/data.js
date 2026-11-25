@@ -27,9 +27,12 @@
   };
 
   function colorOf(asset) {
-    // 真实图片没有生成色系：返回 null，既不显示色板，也不参与色系筛选。
-    if (asset && asset.src) return null;
-    var n = asset && typeof asset.art === 'number' ? asset.art : 0;
+    if (!asset) return null;
+    // 真实素材的色系由缩略图采样得到（colour）；没有就是没有，不编一个。
+    if (asset.colour) return asset.colour;
+    var real = asset.src || (asset.origin && asset.origin.system && asset.origin.system !== 'seed');
+    if (real) return null;
+    var n = typeof asset.art === 'number' ? asset.art : 0;
     return PALETTES[n % PALETTES.length];
   }
 

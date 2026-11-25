@@ -1,246 +1,265 @@
+// 前端唯一的数据访问层。元数据在本地服务端（server/），这里只做三件事：
+// 启动时拉一次全量快照、把写操作转成 HTTP、失败时回滚并提示。
+// 对上层（app.js / detail.js / ui.js）仍然暴露同步 API，所以调用点不用改。
 (function () {
   var D = window.AtlasData;
-  var KEY = 'atlas:library:v1';
+  var assets = [];
+  var trash = [];
+  var index = Object.create(null);
+  var trashSet = Object.create(null);
+  var favCache = null;
+  var countCache = null;
 
-  function readLibrary() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return {};
-      var parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch (e) {
-      return {};
+  function reindex() {
+    index = Object.create(null);
+    trashSet = Object.create(null);
+    assets.forEach(function (a) { index[a.id] = a; });
+    trash.forEach(function (a) { index[a.id] = a; trashSet[a.id] = true; });
+    favCache = null;
+    countCache = null;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function toast(msg, kind) {
+    if (window.AtlasView && window.AtlasView.toast) return window.AtlasView.toast(msg, kind);
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.innerHTML = '<span class="dot ' + (kind === 'error' ? 'dot-danger' : 'dot-ok') + '"></span><span>' + esc(msg) + '</span>';
+    el.classList.add('is-open');
+    setTimeout(function () { el.classList.remove('is-open'); }, 2600);
+  }
+
+  function request(method, url, body) {
+    var opts = { method: method, headers: {} };
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
     }
-  }
-
-  function pad4(n) {
-    var s = String(n);
-    while (s.length < 4) s = '0' + s;
-    return s;
-  }
-
-  function indexOfId(list, id) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].id === id) return i;
-    }
-    return -1;
-  }
-
-  var saved = readLibrary();
-  var removed = Array.isArray(saved.removed) ? saved.removed.slice() : [];
-  var tagOverrides = saved.tags && typeof saved.tags === 'object' ? saved.tags : {};
-  var patchOverrides = saved.patches && typeof saved.patches === 'object' ? saved.patches : {};
-  var trash = Array.isArray(saved.trash) ? saved.trash.slice() : [];
-  var uploads = Array.isArray(saved.uploads) ? saved.uploads.slice() : [];
-  var favorites = D.loadFavorites();
-
-  var seen = {};
-  uploads = uploads.filter(function (a) {
-    if (!a || !a.id || seen[a.id] || indexOfId(trash, a.id) !== -1) return false;
-    seen[a.id] = true;
-    return true;
-  });
-  seen = {};
-  trash = trash.filter(function (a) {
-    if (!a || !a.id || seen[a.id]) return false;
-    seen[a.id] = true;
-    return true;
-  });
-
-  var assets = uploads.concat(D.ASSETS.filter(function (a) {
-    return removed.indexOf(a.id) === -1 && indexOfId(trash, a.id) === -1;
-  }));
-
-  function applyTags(a) {
-    if (tagOverrides[a.id]) a.tags = tagOverrides[a.id].slice();
-    return a;
-  }
-
-  function applyOverrides(a) {
-    applyTags(a);
-    var p = patchOverrides[a.id];
-    if (p) {
-      for (var k in p) {
-        if (Object.prototype.hasOwnProperty.call(p, k)) a[k] = p[k];
-      }
-    }
-    return a;
-  }
-  assets.forEach(applyOverrides);
-  trash.forEach(applyOverrides);
-
-  function persist() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({
-        v: 1,
-        removed: removed,
-        uploads: uploads,
-        trash: trash,
-        tags: tagOverrides,
-        patches: patchOverrides
-      }));
-    } catch (e) {}
-  }
-
-  function byId(id) {
-    var i = indexOfId(assets, id);
-    if (i !== -1) return assets[i];
-    i = indexOfId(trash, id);
-    return i !== -1 ? trash[i] : null;
-  }
-
-  function isTrash(id) {
-    return indexOfId(trash, id) !== -1;
-  }
-
-  function isUpload(id) {
-    return indexOfId(uploads, id) !== -1;
-  }
-
-  function nextId() {
-    var max = 0;
-    assets.concat(trash).forEach(function (a) {
-      var n = parseInt(String(a.id).replace(/[^0-9]/g, ''), 10);
-      if (n > max) max = n;
+    return fetch(url, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+        return data;
+      });
     });
-    return 'AW-' + pad4(Math.max(9200, max + 1));
   }
 
-  function addUpload(asset) {
-    if (!asset.id) asset.id = nextId();
-    if (byId(asset.id)) return false;
-    asset.simulated = true;
-    assets.unshift(asset);
-    uploads.unshift(asset);
-    tagOverrides[asset.id] = asset.tags.slice();
-    persist();
-    return true;
+  function renderBootError(err) {
+    if (document.getElementById('bootError')) return;
+    var wrap = document.createElement('div');
+    wrap.id = 'bootError';
+    wrap.setAttribute('role', 'alert');
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:24px;text-align:center;background:#0e1116;color:#e8edf4;font:14px/1.7 system-ui,"Segoe UI",sans-serif';
+    wrap.innerHTML =
+      '<div style="max-width:520px">' +
+      '<h1 style="font-size:18px;margin:0 0 12px">本地服务未启动</h1>' +
+      '<p style="margin:0 0 10px;color:#9aa7b8">素材库的元数据在本地服务里，不在浏览器里。请在项目目录运行：</p>' +
+      '<code style="display:inline-block;background:#1b2230;padding:8px 14px;border-radius:8px">npm start</code>' +
+      '<p style="margin:12px 0 0;color:#9aa7b8">然后访问 <b>http://127.0.0.1:7788</b>，不要用 file:// 直接打开。</p>' +
+      '<p style="margin:14px 0 0;font-size:12px;color:#6b7889">' + esc(err && err.message || err) + '</p>' +
+      '<button type="button" style="margin-top:16px;background:#2b6cff;color:#fff;border:0;border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer" onclick="location.reload()">重试</button>' +
+      '</div>';
+    document.body.appendChild(wrap);
   }
 
-  function moveToTrash(ids) {
-    ids.forEach(function (id) {
-      var i = indexOfId(assets, id);
-      if (i === -1) return;
-      var a = assets.splice(i, 1)[0];
-      trash.unshift(a);
-      if (isUpload(id)) {
-        var u = indexOfId(uploads, id);
-        if (u !== -1) uploads.splice(u, 1);
-      } else if (removed.indexOf(id) === -1) {
-        removed.push(id);
-      }
+  var DOT_CYCLE = ['dot-warn', 'dot-steel', 'dot-ok', 'dot-danger', 'dot-sand', 'dot-ink'];
+
+  function applyCollections(list) {
+    var known = {};
+    (D.COLLECTIONS || []).forEach(function (c) { known[c.name] = c.dot; });
+    D.COLLECTIONS = (list || []).map(function (c, i) {
+      return { name: c.name, dot: known[c.name] || DOT_CYCLE[i % DOT_CYCLE.length] };
     });
-    persist();
   }
 
-  function restore(ids) {
-    ids.forEach(function (id) {
-      var i = indexOfId(trash, id);
-      if (i === -1) return;
-      var a = trash.splice(i, 1)[0];
-      assets.unshift(a);
-      if (a.simulated) {
-        if (indexOfId(uploads, id) === -1) uploads.unshift(a);
-      } else {
-        removed = removed.filter(function (x) { return x !== id; });
-      }
+  function applyBootstrap(data) {
+    assets = data.assets || [];
+    trash = data.trash || [];
+    reindex();
+    applyCollections(data.collections);
+    AtlasStore.stats = data.stats || null;
+    AtlasStore.lastScanAt = data.lastScanAt || null;
+  }
+
+  /** 写失败后的兜底：以服务端为准整份重拉，而不是让界面停在假状态。 */
+  function resync() {
+    return request('GET', '/api/bootstrap').then(applyBootstrap).catch(function () {
+      toast('与本地服务的连接已断开，刷新页面重试', 'error');
     });
-    persist();
   }
 
-  function removePermanently(ids) {
-    ids.forEach(function (id) {
-      var i = indexOfId(trash, id);
-      if (i === -1) return;
-      var a = trash.splice(i, 1)[0];
-      if (a.simulated) {
-        var u = indexOfId(uploads, id);
-        if (u !== -1) uploads.splice(u, 1);
-      } else if (removed.indexOf(id) === -1) {
-        removed.push(id);
-      }
-    });
-    persist();
-  }
-
-  function setTags(id, tags) {
-    var a = byId(id);
+  function patch(id, localPatch, humanPatch) {
+    var a = index[id];
     if (!a) return false;
-    a.tags = tags.slice();
-    tagOverrides[id] = tags.slice();
-    persist();
+    var prev = {};
+    Object.keys(localPatch).forEach(function (k) { prev[k] = a[k]; a[k] = localPatch[k]; });
+    countCache = null;
+    request('PATCH', '/api/assets/' + encodeURIComponent(id), humanPatch || localPatch).catch(function (err) {
+      Object.keys(prev).forEach(function (k) { a[k] = prev[k]; });
+      toast('保存失败：' + err.message, 'error');
+      resync();
+    });
     return true;
   }
 
-  function addTag(id, tag) {
-    var a = byId(id);
-    if (!a || !tag || a.tags.indexOf(tag) !== -1) return false;
-    return setTags(id, a.tags.concat([tag]));
-  }
+  var AtlasStore = {
+    stats: null,
+    lastScanAt: null,
 
-  function removeTag(id, tag) {
-    var a = byId(id);
-    if (!a) return false;
-    return setTags(id, a.tags.filter(function (t) { return t !== tag; }));
-  }
+    init: function () {
+      var url = '/api/bootstrap';
+      return fetch(url, { headers: { Accept: 'application/json' } })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function (data) { applyBootstrap(data); return data; })
+        .catch(function (err) {
+          renderBootError(err);
+          throw err;
+        });
+    },
 
-  function update(id, patch) {
-    var a = byId(id);
-    if (!a || !patch || typeof patch !== 'object') return false;
-    var over = patchOverrides[id] || (patchOverrides[id] = {});
-    for (var k in patch) {
-      if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
-      a[k] = patch[k];
-      over[k] = patch[k];
-    }
-    persist();
-    return true;
-  }
-
-  function toggleFavorite(id) {
-    if (favorites[id]) delete favorites[id];
-    else favorites[id] = true;
-    D.saveFavorites(favorites);
-    return !!favorites[id];
-  }
-
-  function isFavorite(id) {
-    return !!favorites[id];
-  }
-
-  function getFavorites() {
-    return favorites;
-  }
-
-  function collectionCount(name) {
-    return assets.filter(function (a) { return a.collection === name; }).length;
-  }
-
-  function totalBytes(includeTrash) {
-    var list = includeTrash ? assets.concat(trash) : assets;
-    return list.reduce(function (sum, a) { return sum + a.bytes; }, 0);
-  }
-
-  window.AtlasStore = {
     assets: function () { return assets; },
     trash: function () { return trash; },
-    uploads: function () { return uploads; },
-    byId: byId,
-    isTrash: isTrash,
-    isUpload: isUpload,
-    nextId: nextId,
-    addUpload: addUpload,
-    moveToTrash: moveToTrash,
-    restore: restore,
-    removePermanently: removePermanently,
-    addTag: addTag,
-    removeTag: removeTag,
-    setTags: setTags,
-    update: update,
-    toggleFavorite: toggleFavorite,
-    isFavorite: isFavorite,
-    getFavorites: getFavorites,
-    collectionCount: collectionCount,
-    totalBytes: totalBytes
+    byId: function (id) { return index[id] || null; },
+    isTrash: function (id) { return !!trashSet[id]; },
+
+    addUpload: function (file, opts) {
+      opts = opts || {};
+      var q = '/api/assets?name=' + encodeURIComponent(file.name) +
+        '&collection=' + encodeURIComponent(opts.collection || '');
+      return fetch(q, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error((data && data.error) || 'HTTP ' + res.status);
+          assets.unshift(data);
+          reindex();
+          return data;
+        });
+      });
+    },
+
+    moveToTrash: function (ids) {
+      var moved = [];
+      ids.forEach(function (id) {
+        var i = assets.indexOf(index[id]);
+        if (i === -1) return;
+        var a = assets.splice(i, 1)[0];
+        a.deletedAt = new Date().toISOString().slice(0, 19);
+        trash.unshift(a);
+        moved.push(a);
+      });
+      reindex();
+      moved.forEach(function (a) {
+        request('POST', '/api/assets/' + encodeURIComponent(a.id) + '/trash').catch(function (err) {
+          toast('移入回收站失败：' + err.message, 'error');
+          resync();
+        });
+      });
+    },
+
+    restore: function (ids) {
+      var back = [];
+      ids.forEach(function (id) {
+        var i = trash.indexOf(index[id]);
+        if (i === -1) return;
+        var a = trash.splice(i, 1)[0];
+        a.deletedAt = null;
+        assets.unshift(a);
+        back.push(a);
+      });
+      reindex();
+      back.forEach(function (a) {
+        request('POST', '/api/assets/' + encodeURIComponent(a.id) + '/restore').catch(function (err) {
+          toast('恢复失败：' + err.message, 'error');
+          resync();
+        });
+      });
+    },
+
+    removePermanently: function (ids) {
+      ids.forEach(function (id) {
+        var a = index[id];
+        if (!a) return;
+        var i = trash.indexOf(a);
+        if (i !== -1) trash.splice(i, 1);
+        request('DELETE', '/api/assets/' + encodeURIComponent(id)).catch(function (err) {
+          toast('彻底删除失败：' + err.message, 'error');
+          resync();
+        });
+      });
+      reindex();
+    },
+
+    setTags: function (id, tags) {
+      return patch(id, { tags: tags.slice() }, { tags: tags.slice() });
+    },
+
+    addTag: function (id, tag) {
+      var a = index[id];
+      if (!a || !tag || a.tags.indexOf(tag) !== -1) return false;
+      return AtlasStore.setTags(id, a.tags.concat([tag]));
+    },
+
+    removeTag: function (id, tag) {
+      var a = index[id];
+      if (!a) return false;
+      return AtlasStore.setTags(id, a.tags.filter(function (t) { return t !== tag; }));
+    },
+
+    update: function (id, humanPatch) {
+      return patch(id, humanPatch, humanPatch);
+    },
+
+    toggleFavorite: function (id) {
+      var a = index[id];
+      if (!a) return false;
+      a.favorite = !a.favorite;
+      favCache = null;
+      request('PATCH', '/api/assets/' + encodeURIComponent(id), { favorite: a.favorite }).catch(function (err) {
+        a.favorite = !a.favorite;
+        favCache = null;
+        toast('收藏失败：' + err.message, 'error');
+      });
+      return a.favorite;
+    },
+
+    getFavorites: function () {
+      if (!favCache) {
+        favCache = Object.create(null);
+        assets.forEach(function (a) { if (a.favorite) favCache[a.id] = true; });
+        trash.forEach(function (a) { if (a.favorite) favCache[a.id] = true; });
+      }
+      return favCache;
+    },
+
+    isFavorite: function (id) { return !!AtlasStore.getFavorites()[id]; },
+
+    collectionCount: function (name) {
+      if (!countCache) {
+        countCache = Object.create(null);
+        assets.forEach(function (a) {
+          if (a.collection) countCache[a.collection] = (countCache[a.collection] || 0) + 1;
+        });
+      }
+      return countCache[name] || 0;
+    },
+
+    totalBytes: function (includeTrash) {
+      var list = includeTrash ? assets.concat(trash) : assets;
+      return list.reduce(function (sum, a) { return sum + (Number(a.bytes) || 0); }, 0);
+    },
+
+    resync: resync
   };
+
+  window.AtlasStore = AtlasStore;
 })();

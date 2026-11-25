@@ -35,11 +35,11 @@
 
   var params = new URLSearchParams(location.search);
   var requested = params.get('id');
-  var asset = requested ? S.byId(requested) : S.assets()[0];
+  var asset = null;
   var zoom = 1;
   var docPage = 1;
   var frameIndex = 0;
-  var version = asset ? asset.version : '';
+  var version = '';
   var playing = false;
   var playTimer = null;
   var playPos = 0;
@@ -615,10 +615,15 @@
   }
 
   initTheme();
-  if (!asset) {
-    renderMissing();
-  } else {
-    renderAll();
-  }
   bindStatic();
+  // 数据在本地服务端：拿到快照后再解析 id 并渲染（启动失败时 store.js 会显示说明页）。
+  S.init().then(function () {
+    asset = requested ? S.byId(requested) : S.assets()[0];
+    version = asset ? asset.version : '';
+    if (!asset) {
+      renderMissing();
+    } else {
+      renderAll();
+    }
+  }).catch(function () {});
 })();

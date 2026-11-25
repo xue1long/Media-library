@@ -1099,10 +1099,10 @@
     }).join('');
     els.startUpload.disabled = state.pendingFiles.length === 0;
 
+    // 多图素材要求一次上传多个帧，服务端第一版只接受一文件一素材（ADR 0004）。
     if (els.mergeUpload) {
-      var images = state.pendingFiles.filter(function (f) { return typeFromName(f.name) === 'image'; }).length;
-      els.mergeUpload.disabled = images < 2;
-      els.mergeUpload.checked = images > 1;
+      els.mergeUpload.disabled = true;
+      els.mergeUpload.checked = false;
     }
   }
 
@@ -1114,116 +1114,49 @@
     renderPendingFiles();
   }
 
-  function typeFromName(name) {
-    var ext = String(name).split('.').pop().toLowerCase();
-    if (['mp4', 'mov', 'webm', 'm4v'].indexOf(ext) !== -1) return 'video';
-    if (['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx'].indexOf(ext) !== -1) return 'doc';
-    if (['png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff', 'svg'].indexOf(ext) !== -1) return 'image';
-    return 'doc';
-  }
-
   function startUpload() {
     if (!state.pendingFiles.length) return;
     els.startUpload.disabled = true;
-    var rows = $$('.file-row', els.fileList);
-    var done = 0;
-    rows.forEach(function (row, i) {
-      var bar = row.querySelector('.progress span');
-      var pct = 0;
-      var timer = setInterval(function () {
-        pct = Math.min(100, pct + 12 + Math.random() * 18);
-        bar.style.width = pct + '%';
-        if (pct >= 100) {
-          clearInterval(timer);
-          done++;
-          if (done === rows.length) finishUpload();
-        }
-      }, 90 + i * 20);
-    });
-  }
-
-  function finishUpload() {
     var files = state.pendingFiles.slice();
-    // 在某个集合里上传就落进该集合；否则进入「未分类」，交给库卫生入口去归类。
+    var rows = $$('.file-row', els.fileList);
     var collection = state.collection || '';
-    var merge = els.mergeUpload && els.mergeUpload.checked;
-    var images = files.filter(function (f) { return typeFromName(f.name) === 'image'; });
-    var others = files.filter(function (f) { return typeFromName(f.name) !== 'image'; });
-    var created = [];
-    var seq = S.assets().length;
+    var created = 0;
+    var failed = 0;
 
-    function nextArt(offset) { return (seq * 5 + offset * 3) % 24; }
-
-    function makeAsset(f, opts) {
-      opts = opts || {};
-      var type = typeFromName(f.name);
-      var now = new Date().toISOString().slice(0, 19);
-      var base = f.name.replace(/\.[^.]+$/, '');
-      var frames = opts.frames || null;
-      return {
-        title: frames ? base + ' 等 ' + frames.length + ' 张' : base,
-        type: type,
-        collection: collection,
-        tags: [],
-        ext: String(f.name).split('.').pop().toUpperCase(),
-        dims: type === 'video' ? '1920 × 1080' : type === 'doc' ? 'A4' : '—',
-        bytes: opts.bytes || f.size,
-        createdAt: now,
-        updatedAt: now,
-        lastUsed: now,
-        author: '林未',
-        uses: 0,
-        favorite: false,
-        status: 'processing',
-        art: frames ? frames[0] : nextArt(created.length + others.length),
-        frames: frames || undefined,
-        version: 'v1',
-        desc: '刚刚上传，正在生成预览与基础元数据。完成后可以补充标签与描述。',
-        pages: type === 'doc' || type === 'article' ? 1 : undefined,
-        duration: type === 'video' ? '00:00' : undefined
-      };
-    }
-
-    if (merge && images.length > 1) {
-      var arts = images.map(function (f, j) { return nextArt(j); });
-      var total = images.reduce(function (sum, f) { return sum + f.size; }, 0);
-      var merged = makeAsset(images[0], { frames: arts, bytes: total });
-      if (S.addUpload(merged)) created.push(merged);
-    } else {
-      images.forEach(function (f) {
-        var a = makeAsset(f);
-        if (S.addUpload(a)) created.push(a);
+    var chain = Promise.resolve();
+    files.forEach(function (f, i) {
+      chain = chain.then(function () {
+        return S.addUpload(f, { collection: collection }).then(function () {
+          created++;
+          var bar = rows[i] && rows[i].querySelector('.progress span');
+          if (bar) bar.style.width = '100%';
+        }).catch(function (err) {
+          failed++;
+          toast('上传失败：' + f.name + '（' + (err.message || '未知错误') + '）', 'error');
+        });
       });
-    }
-    others.forEach(function (f) {
-      var a = makeAsset(f);
-      if (S.addUpload(a)) created.push(a);
     });
-    state.pendingFiles = [];
-    els.fileList.innerHTML = '';
-    closeUpload();
-    state.type = 'all';
-    state.scope = 'all';
-    state.collection = null;
-    state.tag = null;
-    state.color = null;
-    state.q = '';
-    state.smartId = null;
-    els.search.value = '';
-    render();
-    if (!created.length) {
-      toast('上传失败：无法写入素材库', 'error');
-      return;
-    }
-    toast('已上传 ' + created.length + ' 个文件，正在生成预览');
-    setTimeout(function () {
-      created.forEach(function (a) {
-        S.update(a.id, { status: 'ready', desc: '上传完成，预览与元数据已就绪。可以补充标签、描述与授权信息。' });
-      });
+
+    return chain.then(function () {
+      state.pendingFiles = [];
+      els.fileList.innerHTML = '';
+      closeUpload();
+      state.type = 'all';
+      state.scope = 'all';
+      state.collection = null;
+      state.tag = null;
+      state.color = null;
+      state.q = '';
+      state.smartId = null;
+      els.search.value = '';
       render();
       if (state.openId) renderDrawer(state.openId);
-      toast('预览已生成');
-    }, 2600);
+      if (!created) {
+        if (!failed) toast('上传失败：无法写入素材库', 'error');
+        return;
+      }
+      toast('已入库 ' + created + ' 个素材' + (failed ? '，失败 ' + failed + ' 个' : ''));
+    });
   }
 
   /* ---------------- 素材 Agent ---------------- */
@@ -1766,5 +1699,6 @@
     }, 420);
   }
 
-  init();
+  // 数据在本地服务端：先拿到全量快照再初始化界面（store.js 负责启动失败时的说明页）。
+  S.init().then(init).catch(function () {});
 })();

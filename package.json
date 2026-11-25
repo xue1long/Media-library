@@ -1,0 +1,15 @@
+{
+  "name": "atlas-library",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas 素材库：本地服务端 + 静态前端",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "scan": "node tools/scan.mjs",
+    "test": "node --test test/api.test.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.0"
+  }
+}
