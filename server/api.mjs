@@ -5,7 +5,9 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {
   getAsset, listAssets, listTrash, insertAsset, writeAsset, trashAsset, restoreAsset,
-  purgeAsset, nextId, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, localIso
+  purgeAsset, nextId, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, localIso,
+  createCollection, renameCollection, deleteCollection, reorderCollections, validateCollectionName,
+  collectionExists
 } from './db.mjs';
 import { scanEagle } from './scan.mjs';
 import { thumbFile, purgeThumbs } from './thumbs.mjs';
@@ -112,10 +114,7 @@ function statsOf(db) {
     dupKey.set(key, (dupKey.get(key) || 0) + 1);
   }
   let emptyCollections = 0;
-  try {
-    const folders = JSON.parse(metaGet(db, 'eagleFolders') || '[]');
-    for (const name of folders) if (!byCollection.has(name)) emptyCollections += 1;
-  } catch {}
+  for (const c of collectionSummary(db)) if (!c.count) emptyCollections += 1;
   const duplicates = [...dupKey.values()].filter((n) => n > 1).reduce((s, n) => s + n, 0);
   const maxCollection = byCollection.size ? Math.max(...byCollection.values()) : 0;
   return {
@@ -245,6 +244,51 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       }
       if (method === 'POST' && p === '/api/assets') {
         return uploadAsset(req, res, url);
+      }
+
+      if (method === 'POST' && p === '/api/collections') {
+        const body = await readBody(req);
+        const valid = validateCollectionName(body.name);
+        if (valid.error) return sendJson(req, res, { error: valid.error }, 400);
+        if (collectionExists(db, valid.name)) return sendJson(req, res, { error: '已存在同名集合' }, 409);
+        createCollection(db, valid.name);
+        touch();
+        return sendJson(req, res, { name: valid.name }, 201);
+      }
+
+      if (method === 'POST' && p === '/api/collections/reorder') {
+        const body = await readBody(req);
+        const names = Array.isArray(body.names) ? body.names.map(String) : [];
+        if (!names.length) return sendJson(req, res, { error: '缺少排序列表' }, 400);
+        reorderCollections(db, names);
+        touch();
+        return sendJson(req, res, collectionSummary(db));
+      }
+
+      const coll = /^\/api\/collections\/(.+)$/.exec(p);
+      if (coll) {
+        const current = coll[1];
+        if (!collectionExists(db, current)) return sendJson(req, res, { error: '集合不存在' }, 404);
+
+        if (method === 'PATCH') {
+          const body = await readBody(req);
+          const valid = validateCollectionName(body.name);
+          if (valid.error) return sendJson(req, res, { error: valid.error }, 400);
+          if (valid.name !== current && collectionExists(db, valid.name)) {
+            return sendJson(req, res, { error: '已存在同名集合' }, 409);
+          }
+          if (valid.name !== current) {
+            renameCollection(db, current, valid.name);
+            touch();
+          }
+          return sendJson(req, res, { name: valid.name });
+        }
+
+        if (method === 'DELETE') {
+          const moved = deleteCollection(db, current);
+          touch();
+          return sendJson(req, res, { removed: current, movedAssets: moved });
+        }
       }
 
       const thumb = /^\/api\/thumb\/([^/]+)$/.exec(p);

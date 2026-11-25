@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scan_state (eagleId TEXT PRIMARY KEY, lastModified INTEGER);
+CREATE TABLE IF NOT EXISTS collections (
+  name TEXT PRIMARY KEY,
+  sort INTEGER NOT NULL DEFAULT 0,
+  eagleFolder TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_collections_eagle ON collections(eagleFolder) WHERE eagleFolder IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_assets_collection ON assets(collection);
 CREATE INDEX IF NOT EXISTS idx_assets_updated ON assets(updatedAt);
 `;
@@ -80,6 +86,7 @@ export function openDb(libraryDir) {
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
   ensureColumns(db);
+  ensureCollectionsFromAssets(db);
   if (metaGet(db, 'schemaVersion') === null) metaSet(db, 'schemaVersion', String(SCHEMA_VERSION));
   return db;
 }
@@ -216,9 +223,97 @@ export function nextId(db) {
 }
 
 export function collectionSummary(db) {
-  return db.prepare(
-    "SELECT collection AS name, COUNT(*) AS count FROM assets WHERE deletedAt IS NULL AND collection <> '' GROUP BY collection ORDER BY count DESC"
-  ).all().map((r) => ({ name: r.name, count: Number(r.count) }));
+  const rows = db.prepare(
+    `SELECT c.name AS name, c.sort AS sort, COUNT(a.id) AS count
+       FROM collections c
+       LEFT JOIN assets a ON a.collection = c.name AND a.deletedAt IS NULL
+      GROUP BY c.name, c.sort
+      ORDER BY c.sort, c.name`
+  ).all();
+  return rows.map((r) => ({ name: r.name, sort: Number(r.sort), count: Number(r.count) }));
+}
+
+/** 与内置范围同名的集合会串味（state.collection 与 scope 共用字符串语汇）。 */
+export const RESERVED_COLLECTION_NAMES = ['未分类', '全部', '回收站', '最近使用', '收藏', '未打标签'];
+
+export function validateCollectionName(raw) {
+  const name = String(raw == null ? '' : raw).trim();
+  if (!name) return { error: '集合名不能为空' };
+  if (name.length > 40) return { error: '集合名请控制在 40 字以内' };
+  if (RESERVED_COLLECTION_NAMES.includes(name)) return { error: '「' + name + '」是内置范围名，不能用作集合名' };
+  return { name };
+}
+
+export function collectionExists(db, name) {
+  return !!db.prepare('SELECT 1 FROM collections WHERE name = ?').get(name);
+}
+
+function nextSort(db) {
+  const row = db.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM collections').get();
+  return Number(row.m) + 10;
+}
+
+export function createCollection(db, name) {
+  db.prepare('INSERT INTO collections (name, sort, eagleFolder) VALUES (?, ?, NULL)').run(name, nextSort(db));
+  return { name };
+}
+
+/** 重命名 = 改表名 + 全库改素材归属，同一事务（否则出现指向不存在集合的素材）。 */
+export function renameCollection(db, oldName, newName) {
+  if (!collectionExists(db, oldName)) return false;
+  transaction(db, () => {
+    db.prepare('UPDATE collections SET name = ? WHERE name = ?').run(newName, oldName);
+    db.prepare('UPDATE assets SET collection = ? WHERE collection = ?').run(newName, oldName);
+  });
+  return true;
+}
+
+/** 删除集合：素材回到未分类（不删素材），返回被改归属的素材数。 */
+export function deleteCollection(db, name) {
+  if (!collectionExists(db, name)) return -1;
+  let moved = 0;
+  transaction(db, () => {
+    const result = db.prepare("UPDATE assets SET collection = '' WHERE collection = ?").run(name);
+    moved = Number(result.changes || 0);
+    db.prepare('DELETE FROM collections WHERE name = ?').run(name);
+  });
+  return moved;
+}
+
+export function reorderCollections(db, names) {
+  transaction(db, () => {
+    names.forEach((name, index) => {
+      db.prepare('UPDATE collections SET sort = ? WHERE name = ?').run((index + 1) * 10, name);
+    });
+  });
+}
+
+/** 扫描用：按 Eagle 文件夹 id 找集合（改名后依然命中），没有就建。 */
+export function ensureCollection(db, rawName, eagleFolder = null) {
+  if (eagleFolder) {
+    const byFolder = db.prepare('SELECT name FROM collections WHERE eagleFolder = ?').get(eagleFolder);
+    if (byFolder) return byFolder.name;
+  }
+  const name = String(rawName || '未命名文件夹').trim().slice(0, 40) || '未命名文件夹';
+  if (collectionExists(db, name)) {
+    if (eagleFolder) db.prepare('UPDATE collections SET eagleFolder = ? WHERE name = ? AND eagleFolder IS NULL').run(eagleFolder, name);
+    return name;
+  }
+  createCollection(db, name);
+  if (eagleFolder) db.prepare('UPDATE collections SET eagleFolder = ? WHERE name = ?').run(eagleFolder, name);
+  return name;
+}
+
+/** 保证「素材用到的集合名」在集合表里都有行（旧库/导入后的修复通道）。 */
+export function ensureCollectionsFromAssets(db) {
+  const names = db.prepare("SELECT DISTINCT collection AS name FROM assets WHERE collection <> ''").all().map((r) => r.name);
+  let added = 0;
+  for (const name of names) {
+    if (collectionExists(db, name)) continue;
+    createCollection(db, name);
+    added += 1;
+  }
+  return added;
 }
 
 export function counts(db) {

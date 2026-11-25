@@ -52,6 +52,7 @@
     selectMode: false,
     openId: null,
     pendingFiles: [],
+    collectionsExpanded: false,
     smartId: null,
     frame: 0
   };
@@ -81,6 +82,13 @@
     smartCancel: $('#smartCancel'),
     smartList: $('#smartList'),
     smartEmpty: $('#smartEmpty'),
+    sideCollections: $('#sideCollections'),
+    manageCollections: $('#manageCollections'),
+    collectionModal: $('#collectionModal'),
+    collectionList: $('#collectionList'),
+    collectionCreate: $('#collectionCreate'),
+    newCollectionName: $('#newCollectionName'),
+    collectionClose: $('#collectionClose'),
     cond: {
       color: { btn: $('#condColorBtn'), pop: $('#condColor') },
       tag: { btn: $('#condTagBtn'), pop: $('#condTag') },
@@ -338,12 +346,7 @@
       if (el) el.textContent = counts[k];
     });
 
-    D.COLLECTIONS.forEach(function (c) {
-      var btn = $('[data-collection="' + c.name + '"]');
-      if (!btn) return;
-      var n = btn.querySelector('.side-count');
-      if (n) n.textContent = S.collectionCount(c.name);
-    });
+    renderCollectionNav();
 
     $$('.side-link[data-scope]').forEach(function (btn) {
       var detached = state.collection || state.tag || state.color || state.smartId;
@@ -1071,6 +1074,74 @@
     input.addEventListener('blur', commit);
   }
 
+  /* ---------------- 集合管理（新建 / 重命名 / 排序 / 删除） ---------------- */
+
+  function renderCollectionNav() {
+    var box = els.sideCollections;
+    if (!box) return;
+    var list = D.COLLECTIONS || [];
+    var limit = state.collectionsExpanded ? list.length : 20;
+    var html = list.slice(0, limit).map(function (c) {
+      var active = state.collection === c.name && !state.smartId;
+      return '<button class="side-link' + (active ? ' is-active' : '') + '" data-collection="' + esc(c.name) + '" type="button">' +
+        '<span class="dot ' + c.dot + '"></span>' + esc(c.name) +
+        '<span class="side-count">' + S.collectionCount(c.name) + '</span></button>';
+    }).join('');
+    if (!state.collectionsExpanded && list.length > 20) {
+      html += '<button class="side-link" id="moreCollections" type="button">显示全部（' + list.length + '）</button>';
+    }
+    if (!list.length) html += '<p class="side-empty">还没有集合，点「管理」新建一个</p>';
+    box.innerHTML = html;
+  }
+
+  function openCollections() {
+    lastFocus = document.activeElement;
+    renderCollectionManager();
+    els.collectionModal.inert = false;
+    els.collectionModal.classList.add('is-open');
+    els.collectionModal.setAttribute('aria-hidden', 'false');
+    els.modalScrim.classList.add('is-open');
+    els.newCollectionName.focus();
+  }
+
+  function closeCollections() {
+    els.collectionModal.classList.remove('is-open');
+    els.collectionModal.setAttribute('aria-hidden', 'true');
+    els.collectionModal.inert = true;
+    els.modalScrim.classList.remove('is-open');
+    if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+  }
+
+  function renderCollectionManager() {
+    var list = D.COLLECTIONS || [];
+    if (!list.length) {
+      els.collectionList.innerHTML = '<p class="side-empty">还没有集合。</p>';
+      return;
+    }
+    els.collectionList.innerHTML = list.map(function (c, i) {
+      return '<div class="coll-row" data-name="' + esc(c.name) + '">' +
+        '<span class="dot ' + c.dot + '"></span>' +
+        '<input class="coll-name" data-role="rename" value="' + esc(c.name) + '" maxlength="40" aria-label="集合名：' + esc(c.name) + '">' +
+        '<span class="coll-count">' + S.collectionCount(c.name) + '</span>' +
+        '<button class="icon-btn" type="button" data-move="-1" aria-label="上移 ' + esc(c.name) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="icon-btn" type="button" data-move="1" aria-label="下移 ' + esc(c.name) + '"' + (i === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-del="1">删除</button>' +
+        '</div>';
+    }).join('');
+  }
+
+  function moveCollection(name, delta) {
+    var names = (D.COLLECTIONS || []).map(function (c) { return c.name; });
+    var from = names.indexOf(name);
+    var to = from + delta;
+    if (from < 0 || to < 0 || to >= names.length) return;
+    names.splice(to, 0, names.splice(from, 1)[0]);
+    S.reorderCollections(names).then(function () {
+      render();
+      renderCollectionManager();
+    }).catch(function () {});
+  }
+
   /* ---------------- 上传 ---------------- */
 
   function openUpload() {
@@ -1298,16 +1369,21 @@
       });
     });
 
-    $$('[data-collection]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var c = btn.getAttribute('data-collection');
-        state.collection = state.collection === c ? null : c;
-        state.scope = 'all';
-        state.tag = null;
-        state.smartId = null;
-        closeSidebar();
-        render();
-      });
+    els.sideCollections.addEventListener('click', function (e) {
+      if (e.target.closest('#moreCollections')) {
+        state.collectionsExpanded = true;
+        renderCollectionNav();
+        return;
+      }
+      var btn = e.target.closest('[data-collection]');
+      if (!btn) return;
+      var c = btn.getAttribute('data-collection');
+      state.collection = state.collection === c ? null : c;
+      state.scope = 'all';
+      state.tag = null;
+      state.smartId = null;
+      closeSidebar();
+      render();
     });
 
     $$('[data-tag]').forEach(function (btn) {
@@ -1474,9 +1550,65 @@
     });
 
     $$('[data-upload]').forEach(function (b) { b.addEventListener('click', openUpload); });
+    els.manageCollections.addEventListener('click', openCollections);
+    els.collectionClose.addEventListener('click', closeCollections);
+
+    els.collectionCreate.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = els.newCollectionName.value.trim();
+      if (!name) return;
+      S.createCollection(name).then(function () {
+        els.newCollectionName.value = '';
+        toast('已新建集合「' + name + '」');
+        render();
+        renderCollectionManager();
+      }).catch(function (err) { toast(err.message, 'error'); });
+    });
+
+    els.collectionList.addEventListener('change', function (e) {
+      var input = e.target.closest('input.coll-name');
+      if (!input) return;
+      var row = input.closest('.coll-row');
+      var oldName = row.getAttribute('data-name');
+      var newName = input.value.trim();
+      if (!newName || newName === oldName) { input.value = oldName; return; }
+      S.renameCollection(oldName, newName).then(function () {
+        row.setAttribute('data-name', newName);
+        if (state.collection === oldName) state.collection = newName;
+        toast('已重命名为「' + newName + '」');
+        render();
+        renderCollectionManager();
+      }).catch(function (err) {
+        input.value = oldName;
+        toast(err.message, 'error');
+      });
+    });
+
+    els.collectionList.addEventListener('click', function (e) {
+      var row = e.target.closest('.coll-row');
+      if (!row) return;
+      var name = row.getAttribute('data-name');
+      var move = e.target.closest('[data-move]');
+      if (move) { moveCollection(name, Number(move.getAttribute('data-move'))); return; }
+      if (!e.target.closest('[data-del]')) return;
+      var count = S.collectionCount(name);
+      var message = count
+        ? '删除集合「' + name + '」？' + count + ' 项素材会回到未分类，素材本身不会被删除。'
+        : '删除空集合「' + name + '」？';
+      if (!window.confirm(message)) return;
+      S.deleteCollection(name).then(function () {
+        if (state.collection === name) state.collection = null;
+        toast('已删除集合「' + name + '」');
+        render();
+        renderCollectionManager();
+      }).catch(function (err) { toast(err.message, 'error'); });
+    });
     $('#uploadClose').addEventListener('click', closeUpload);
     $('#uploadCancel').addEventListener('click', closeUpload);
-    els.modalScrim.addEventListener('click', closeUpload);
+    els.modalScrim.addEventListener('click', function () {
+      if (els.collectionModal.classList.contains('is-open')) closeCollections();
+      else closeUpload();
+    });
 
     $('#chooseFiles').addEventListener('click', function () { $('#fileInput').click(); });
     $('#fileInput').addEventListener('change', function (e) {
@@ -1609,6 +1741,8 @@
       if (e.key === 'Escape') {
         if (!els.cond.color.pop.hidden || !els.cond.tag.pop.hidden || !els.cond.collection.pop.hidden || !els.cond.status.pop.hidden || !els.smartPop.hidden) {
           closePops();
+        } else if (els.collectionModal.classList.contains('is-open')) {
+          closeCollections();
         } else if (els.uploadModal.classList.contains('is-open')) {
           closeUpload();
         } else if (!els.agentPanel.hidden) {

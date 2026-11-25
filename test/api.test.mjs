@@ -162,6 +162,73 @@ test('bootstrap 走 gzip + ETag，刷新时 304', async () => {
   assert.equal(second.status, 304);
 });
 
+test('集合可以新建、重命名、删除，坏名字被拒绝', async () => {
+  const created = await json('/api/collections', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '新集合' })
+  });
+  assert.equal(created.status, 201);
+
+  const boot = await json('/api/bootstrap');
+  const found = boot.body.collections.find((c) => c.name === '新集合');
+  assert.ok(found, '空集合也要出现在 bootstrap 里');
+  assert.equal(found.count, 0);
+
+  const dup = await json('/api/collections', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '新集合' })
+  });
+  assert.equal(dup.status, 409);
+
+  const reserved = await json('/api/collections', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '未分类' })
+  });
+  assert.equal(reserved.status, 400);
+
+  const blank = await json('/api/collections', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '   ' })
+  });
+  assert.equal(blank.status, 400);
+
+  const renamed = await json('/api/collections/' + encodeURIComponent('新集合'), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '改名集合' })
+  });
+  assert.equal(renamed.status, 200);
+  assert.ok((await json('/api/bootstrap')).body.collections.some((c) => c.name === '改名集合'));
+
+  const removed = await json('/api/collections/' + encodeURIComponent('改名集合'), { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.movedAssets, 0);
+  assert.ok(!(await json('/api/bootstrap')).body.collections.some((c) => c.name === '改名集合'));
+});
+
+test('集合重命名后重扫不会把名字改回去', async () => {
+  const boot = await json('/api/bootstrap');
+  assert.equal(boot.body.collections.find((c) => c.name === '主图').count, 1);
+
+  const renamed = await json('/api/collections/' + encodeURIComponent('主图'), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '主图 · 人工改名' })
+  });
+  assert.equal(renamed.status, 200);
+
+  const rescan = await json('/api/scan', { method: 'POST' });
+  assert.equal(rescan.status, 200);
+
+  const after = await json('/api/bootstrap');
+  assert.ok(after.body.collections.some((c) => c.name === '主图 · 人工改名'), '改名后的集合必须还在');
+  assert.ok(!after.body.collections.some((c) => c.name === '主图'), 'Eagle 的旧文件夹名不应重新长出一个集合');
+  assert.ok(after.body.assets.every((a) => a.collection === '主图 · 人工改名'));
+});
+
+test('删除集合时素材回到未分类', async () => {
+  const removed = await json('/api/collections/' + encodeURIComponent('主图 · 人工改名'), { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  // 重扫把之前彻底删掉的 BBB 重新收了回来，所以这次是 2 条素材回到未分类。
+  assert.equal(removed.body.movedAssets, 2);
+
+  const after = await json('/api/bootstrap');
+  assert.ok(after.body.assets.every((a) => a.collection === ''));
+  assert.equal(after.body.collections.length, 0);
+});
+
 test('种子素材的提示词、署名与授权不会被字段契约吞掉', async () => {
   // 这三项曾经因为表结构缺列而静默丢失：界面按 if (a.prompt) 渲染，少了就是整块消失。
   const seeded = await startServer({

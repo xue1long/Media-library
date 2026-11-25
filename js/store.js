@@ -258,7 +258,46 @@
       return list.reduce(function (sum, a) { return sum + (Number(a.bytes) || 0); }, 0);
     },
 
-    resync: resync
+    resync: resync,
+
+    /* ---------------- 集合（新建 / 重命名 / 排序 / 删除） ---------------- */
+
+    createCollection: function (name) {
+      return request('POST', '/api/collections', { name: name }).then(function (result) {
+        var list = D.COLLECTIONS || [];
+        D.COLLECTIONS = list.concat([{ name: result.name, dot: DOT_CYCLE[list.length % DOT_CYCLE.length] }]);
+        return result;
+      });
+    },
+
+    renameCollection: function (oldName, newName) {
+      return request('PATCH', '/api/collections/' + encodeURIComponent(oldName), { name: newName }).then(function (result) {
+        (D.COLLECTIONS || []).forEach(function (c) { if (c.name === oldName) c.name = result.name; });
+        assets.concat(trash).forEach(function (a) { if (a.collection === oldName) a.collection = result.name; });
+        countCache = null;
+        return result;
+      });
+    },
+
+    deleteCollection: function (name) {
+      return request('DELETE', '/api/collections/' + encodeURIComponent(name)).then(function (result) {
+        D.COLLECTIONS = (D.COLLECTIONS || []).filter(function (c) { return c.name !== name; });
+        assets.concat(trash).forEach(function (a) { if (a.collection === name) a.collection = ''; });
+        countCache = null;
+        return result;
+      });
+    },
+
+    reorderCollections: function (names) {
+      var known = Object.create(null);
+      (D.COLLECTIONS || []).forEach(function (c) { known[c.name] = c; });
+      D.COLLECTIONS = names.map(function (n) { return known[n]; }).filter(Boolean);
+      return request('POST', '/api/collections/reorder', { names: names }).catch(function (err) {
+        toast('顺序没保存成功：' + err.message, 'error');
+        resync();
+        throw err;
+      });
+    }
   };
 
   window.AtlasStore = AtlasStore;

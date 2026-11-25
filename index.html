@@ -72,14 +72,8 @@
       </nav>
 
       <nav class="side-group" aria-label="集合">
-        <p class="side-label">集合</p>
-        <button class="side-link" data-collection="品牌视觉" type="button"><span class="dot dot-warn"></span>品牌视觉<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="产品摄影" type="button"><span class="dot dot-steel"></span>产品摄影<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="社媒模板" type="button"><span class="dot dot-ok"></span>社媒模板<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="访谈记录" type="button"><span class="dot dot-danger"></span>访谈记录<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="长文配图" type="button"><span class="dot dot-sand"></span>长文配图<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="动效素材" type="button"><span class="dot dot-ink"></span>动效素材<span class="side-count">–</span></button>
-        <button class="side-link" data-collection="AI 生图参考" type="button"><span class="dot dot-ok"></span>AI 生图参考<span class="side-count">–</span></button>
+        <p class="side-label">集合<button class="link-btn" id="manageCollections" type="button">管理</button></p>
+        <div id="sideCollections"></div>
       </nav>
 
       <nav class="side-group" aria-label="标签">
@@ -239,6 +233,26 @@
   </div>
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
+
+<!-- 集合管理：新建 / 重命名 / 排序 / 删除（ADR 0005） -->
+<div class="modal" id="collectionModal" role="dialog" aria-modal="true" aria-labelledby="collectionTitle" aria-hidden="true" inert>
+  <div class="modal-head">
+    <div>
+      <h2 id="collectionTitle">管理集合</h2>
+      <p>一项素材最多属于一个集合；删除集合只会让里面的素材回到未分类。</p>
+    </div>
+    <button class="icon-btn" id="collectionClose" aria-label="关闭集合管理">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="modal-body">
+    <form class="coll-create" id="collectionCreate">
+      <input type="text" id="newCollectionName" maxlength="40" autocomplete="off" placeholder="新集合名字，例如「2026 春拍」" aria-label="新集合名字">
+      <button class="btn btn-primary btn-sm" type="submit">新建</button>
+    </form>
+    <div class="coll-list" id="collectionList"></div>
+  </div>
+</div>
 
 <div class="modal-scrim" id="modalScrim"></div>
 <div class="modal" id="uploadModal" role="dialog" aria-modal="true" aria-labelledby="uploadTitle" aria-hidden="true" inert>

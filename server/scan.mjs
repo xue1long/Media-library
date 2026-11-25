@@ -2,7 +2,7 @@
 // 判重键是 origin.id；重扫只更新人没改过的字段（dirty 之外的）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { insertAsset, nextId, scanWrite, metaSet, transaction, localIso } from './db.mjs';
+import { insertAsset, nextId, scanWrite, metaSet, transaction, localIso, ensureCollection } from './db.mjs';
 
 const VIDEO_EXT = new Set(['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv']);
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'tif', 'tiff', 'svg', 'heic']);
@@ -56,7 +56,7 @@ function readJson(file, fallback) {
 }
 
 /** Eagle 条目 → 本库字段（字段映射见 素材本地存储方案 6.2）。 */
-function mapItem(item, dirPath, files, folderNames) {
+function mapItem(item, dirPath, files, folderCollection) {
   const ext = String(item.ext || '').toLowerCase();
   const type = typeOf(ext);
   const thumbFile = files.find((f) => /_thumbnail\.(png|jpe?g|webp)$/i.test(f)) || null;
@@ -68,7 +68,7 @@ function mapItem(item, dirPath, files, folderNames) {
   return {
     title: String(item.name || '(未命名)').slice(0, 200),
     type,
-    collection: (folderId && folderNames.get(folderId)) || '',
+    collection: (folderId && folderCollection.get(folderId)) || '',
     tags: Array.isArray(item.tags) ? item.tags.filter((t) => typeof t === 'string') : [],
     ext: ext.toUpperCase(),
     dims: w && h ? w + ' × ' + h : type === 'doc' ? 'A4' : '—',
@@ -104,8 +104,12 @@ export async function scanEagle(db, eagleDir) {
   if (!fs.existsSync(imagesDir)) throw new Error('找不到 Eagle 库的 images/ 目录：' + imagesDir);
 
   const lib = readJson(path.join(eagleDir, 'metadata.json'), { folders: [] });
-  const folderNames = new Map((lib.folders || []).map((f) => [f.id, f.name]));
-  metaSet(db, 'eagleFolders', JSON.stringify([...folderNames.values()]));
+  // 集合按 Eagle 文件夹 id 认领：重命名过的集合不会被下一次扫描改回去。
+  const folderCollection = new Map();
+  for (const folder of lib.folders || []) {
+    if (!folder || !folder.id) continue;
+    folderCollection.set(folder.id, ensureCollection(db, folder.name, folder.id));
+  }
 
   const dirs = fs.readdirSync(imagesDir, { withFileTypes: true }).filter((e) => e.isDirectory());
   const existing = new Map();
@@ -174,7 +178,7 @@ export async function scanEagle(db, eagleDir) {
         }
 
         const files = fs.readdirSync(dirPath);
-        const mapped = mapItem(item, dirPath, files, folderNames);
+        const mapped = mapItem(item, dirPath, files, folderCollection);
         if (!mapped.origin.thumb) report.noThumb += 1;
         seen.add(item.id);
 
