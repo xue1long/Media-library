@@ -13,6 +13,8 @@ node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的
 node tools/import-prompts.mjs --dry-run  # 只统计不写库
 node tools/localize-prompts.mjs          # 把生图集图片复制进 library/gallery（8.5 GB），之后不依赖外部仓库
 node tools/localize-prompts.mjs --verify # 只检查复制是否完整
+node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本(921) 与自建素材(56)，图片一并复制进库
+node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写到 reports/
 ```
 
 端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。
