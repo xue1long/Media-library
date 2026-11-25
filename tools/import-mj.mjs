@@ -47,7 +47,12 @@ function copyInto(srcFile, dstFile) {
   const stat = fs.statSync(srcFile);
   if (fs.existsSync(dstFile) && fs.statSync(dstFile).size === stat.size) return stat.size;
   fs.mkdirSync(path.dirname(dstFile), { recursive: true });
-  fs.copyFileSync(srcFile, dstFile);
+  try {
+    // 同一块盘：硬链接，零拷贝；工作区以后被清理也不影响库内这一份。
+    fs.linkSync(srcFile, dstFile);
+  } catch {
+    fs.copyFileSync(srcFile, dstFile); // 跨盘或权限不允许时回退复制
+  }
   return stat.size;
 }
 

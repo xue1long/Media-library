@@ -7,9 +7,12 @@
   "scripts": {
     "start": "node server/index.mjs",
     "scan": "node tools/scan.mjs",
+    "collect:mj": "node tools/collect-mj.mjs",
+    "import:mj": "node tools/import-mj.mjs",
     "test": "node --test test/api.test.mjs test/import-mj.test.mjs"
   },
   "dependencies": {
+    "js-yaml": "^4.1.1",
     "sharp": "^0.34.0",
     "yaml": "^2.9.1"
   }

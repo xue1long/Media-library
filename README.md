@@ -15,7 +15,15 @@ node tools/localize-prompts.mjs          # 把生图集图片复制进 library/g
 node tools/localize-prompts.mjs --verify # 只检查复制是否完整
 node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本(921) 与自建素材(56)，图片一并复制进库
 node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写到 reports/
+cp .env.example .env                     # 填 LLM 三项（打标用，见下）
+npm run collect:mj                       # 采集 → 打标 → 导入（一条命令）
+npm run collect:mj -- --pages 1          # 只抓 1 页（冒烟）
+npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 ```
+
+采集的工作区在 `library/mj-workspace/`（快照 + 图片暂存），导入时用硬链接挂进 `library/gallery/mj/`，同盘不占额外空间。窗口外的旧样本留在库里不动。
+
+打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游）。
 
 端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。
 
