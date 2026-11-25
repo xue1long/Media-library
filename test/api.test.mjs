@@ -46,7 +46,9 @@ const json = async (p, init) => {
   const r = await api(p, init);
   return { status: r.status, body: await r.json() };
 };
-const byOrigin = (assets, eagleId) => assets.find((a) => a.origin && a.origin.id === eagleId);
+// 列表载荷不再带 origin（remote:true 代替），所以按扫描时记下的 id 找素材。
+const ids = {};
+const byOrigin = (assets, key) => assets.find((a) => a.id === ids[key]);
 
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-test-'));
@@ -79,6 +81,8 @@ test('扫描是幂等的：跑两次不再新增', async () => {
   const boot = await json('/api/bootstrap');
   assert.equal(boot.body.assets.length, 2);
   assert.equal(boot.body.collections[0].name, '主图');
+  ids.AAA = boot.body.assets.find((a) => a.title === '样例甲').id;
+  ids.BBB = boot.body.assets.find((a) => a.title === '样例乙').id;
 });
 
 test('人工改过的字段不被重扫覆盖', async () => {
