@@ -175,11 +175,19 @@
     els.zoomVal.textContent = Math.round(zoom * 100) + '%';
   }
 
-  function frameAsset(art) {
+  // 帧的取值就是帧序号（生图集）或构图种子（种子素材）；服务端托管的走 /api/thumb?frame=N。
+  function frameAsset(frameValue, idx) {
     return {
-      id: asset.id, art: art, type: asset.type, status: asset.status,
+      id: asset.id, art: frameValue, frame: typeof idx === 'number' ? idx : 0, remote: isRemoteAsset(asset),
+      type: asset.type, status: asset.status,
       dims: asset.dims, pages: asset.pages, ext: asset.ext, duration: asset.duration, src: asset.src
     };
+  }
+
+  function isRemoteAsset(a) {
+    if (!a) return false;
+    if (a.remote) return true;
+    return !!(a.origin && a.origin.system && a.origin.system !== 'seed');
   }
 
   function dimsRatio(a) {
@@ -196,10 +204,10 @@
     var frames = D.framesOf(asset);
     if (frameIndex > frames.length - 1) frameIndex = 0;
     els.stageCanvas.innerHTML = '<div class="stage-frames">' +
-      T.media(frameAsset(frames[frameIndex]), { large: true }) +
+      T.media(frameAsset(frames[frameIndex], frameIndex), { large: true }) +
       (frames.length > 1 ? '<div class="frame-strip" role="group" aria-label="多图素材的帧">' + frames.map(function (art, i) {
         return '<button type="button" data-frame="' + i + '" aria-pressed="' + (i === frameIndex ? 'true' : 'false') +
-          '" aria-label="第 ' + (i + 1) + ' 张">' + T.art(frameAsset(art)) + '</button>';
+          '" aria-label="第 ' + (i + 1) + ' 张">' + T.art(frameAsset(art, i)) + '</button>';
       }).join('') + '</div>' : '') +
       '</div>';
     var media = els.stageCanvas.querySelector('.media');
@@ -642,11 +650,13 @@
   // 数据在本地服务端：拿到快照后再解析 id 并渲染（启动失败时 store.js 会显示说明页）。
   S.init().then(function () {
     asset = requested ? S.byId(requested) : S.assets()[0];
-    version = asset ? asset.version : '';
-    if (!asset) {
-      renderMissing();
-    } else {
+    if (!asset) return renderMissing();
+    version = asset.version || '';
+    // 提示词不在列表载荷里，点开这页时补一次完整详情。
+    if ('prompt' in asset) return renderAll();
+    return S.detail(asset.id).then(function () {
+      asset = S.byId(asset.id) || asset;
       renderAll();
-    }
+    }, function () { renderAll(); });
   }).catch(function () {});
 })();

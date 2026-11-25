@@ -53,6 +53,9 @@
     openId: null,
     pendingFiles: [],
     collectionsExpanded: false,
+    limit: 240,
+    limitSig: '',
+    promptHits: null,
     smartId: null,
     frame: 0
   };
@@ -124,6 +127,7 @@
 
   var searchTimer = null;
   var resizeTimer = null;
+  var PAGE = 240; // 一次渲染的卡片上限
   var lastFocus = null;
   var agentSeeded = false;
   var drawerAnchor = null;
@@ -153,7 +157,8 @@
     if (s.q) {
       var hay = (a.title + ' ' + a.tags.join(' ') + ' ' + a.author + ' ' + a.id + ' ' +
         (a.collection || '') + ' ' + (a.desc || '') + ' ' + (a.source || '') + ' ' + (a.prompt || '')).toLowerCase();
-      if (hay.indexOf(s.q.toLowerCase()) === -1) return false;
+      // 提示词不在首屏快照里（1390 万字），命中集合由 /api/search 单独给。
+      if (hay.indexOf(s.q.toLowerCase()) === -1 && !(state.promptHits && state.promptHits[a.id])) return false;
     }
     return true;
   }
@@ -650,6 +655,10 @@
     initStorage();
 
     var list = sortList(base.filter(function (a) { return state.type === 'all' || a.type === state.type; }));
+    // 一次最多渲染 PAGE 张卡片：两万多条一次性插进 DOM 会直接把页面卡死。
+    var sig = [state.scope, state.type, state.collection, state.tag, state.color, state.q, state.sort, state.smartId, state.view].join('|');
+    if (sig !== state.limitSig) { state.limitSig = sig; state.limit = PAGE; }
+    var shown = list.slice(0, state.limit);
     els.assetCount.textContent = list.length;
     els.results.setAttribute('data-density', state.density);
     els.results.setAttribute('data-view', state.view);
@@ -666,15 +675,18 @@
     if (!list.length) {
       els.results.innerHTML = emptyState();
     } else if (state.view === 'auto') {
-      els.results.innerHTML = renderMasonry(list);
+      els.results.innerHTML = renderMasonry(shown);
     } else if (state.view === 'list') {
-      els.results.innerHTML = renderList(list);
+      els.results.innerHTML = renderList(shown);
     } else {
-      els.results.innerHTML = renderGrid(list);
+      els.results.innerHTML = renderGrid(shown);
     }
 
     els.resultsFoot.innerHTML = list.length
-      ? '<span>已显示 <span class="num">' + list.length + '</span> / <span class="num">' + base.length + '</span> 项</span><span>按' + SORT_LABEL[state.sort] + '排序 · ' + VIEW_LABEL[state.view] + '</span>'
+      ? '<span>已显示 <span class="num">' + shown.length + '</span> / <span class="num">' + base.length + '</span> 项</span>' +
+        (shown.length < list.length
+          ? '<button class="btn btn-secondary btn-sm" id="loadMore" type="button">显示更多（还有 ' + (list.length - shown.length) + ' 项）</button>'
+          : '<span>按' + SORT_LABEL[state.sort] + '排序 · ' + VIEW_LABEL[state.view] + '</span>')
       : '<span>当前范围没有素材</span><span></span>';
 
     renderSelection();
@@ -771,17 +783,25 @@
   }
 
   // 多图素材：预览按当前帧渲染，帧切换只重画左栏，不动右栏滚动位置。
-  function frameAssetOf(a, art) {
+  function frameAssetOf(a, art, idx) {
     return {
-      id: a.id, art: art, type: a.type, status: a.status,
+      id: a.id, art: art, frame: typeof idx === 'number' ? idx : 0, remote: isRemoteAsset(a),
+      type: a.type, status: a.status,
       dims: a.dims, pages: a.pages, ext: a.ext, duration: a.duration, src: a.src
     };
+  }
+
+  // 服务端托管的真实图（生图集 / Eagle / 上传）：缩略图走 /api/thumb/<id>?frame=N。
+  function isRemoteAsset(a) {
+    if (!a) return false;
+    if (a.remote) return true;
+    return !!(a.origin && a.origin.system && a.origin.system !== 'seed');
   }
 
   function frameStripHTML(a, frames, idx) {
     return '<div class="frame-strip" role="group" aria-label="多图素材的帧">' + frames.map(function (art, i) {
       return '<button type="button" data-frame="' + i + '" aria-pressed="' + (i === idx ? 'true' : 'false') +
-        '" aria-label="查看第 ' + (i + 1) + ' 张">' + T.art(frameAssetOf(a, art)) + '</button>';
+        '" aria-label="查看第 ' + (i + 1) + ' 张">' + T.art(frameAssetOf(a, art, i)) + '</button>';
     }).join('') + '</div>';
   }
 
@@ -790,7 +810,7 @@
     var idx = Math.min(Math.max(state.frame || 0, 0), frames.length - 1);
     var ratio = previewRatio(a);
     return '<div class="drawer-media" style="aspect-ratio: ' + ratio + '">' +
-      T.media(frameAssetOf(a, frames[idx]), { large: true }) + '</div>' +
+      T.media(frameAssetOf(a, frames[idx], idx), { large: true }) + '</div>' +
       '<div class="drawer-preview-foot">' + esc(a.ext) + ' · ' + esc(a.dims) + ' · ' + D.formatBytes(a.bytes) +
       (frames.length > 1 ? ' · 第 ' + (idx + 1) + ' / ' + frames.length + ' 张' : '') + '</div>' +
       (frames.length > 1 ? frameStripHTML(a, frames, idx) : '');
@@ -966,6 +986,10 @@
     drawerAnchor = anchor || document.querySelector('[data-id="' + id + '"]');
     state.frame = 0;
     renderDrawer(id);
+    // 提示词不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
+    if (!('prompt' in a)) {
+      S.detail(id).then(function () { if (state.openId === id) renderDrawer(id); }).catch(function () {});
+    }
     els.drawer.inert = false;
     els.drawer.classList.add('is-open');
     els.drawer.setAttribute('aria-hidden', 'false');
@@ -1421,7 +1445,20 @@
       state.q = els.search.value.trim();
       state.smartId = null;
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(render, 120);
+      searchTimer = setTimeout(function () {
+        var q = state.q;
+        if (q.length < 2) { state.promptHits = null; render(); return; }
+        fetch('/api/search?q=' + encodeURIComponent(q))
+          .then(function (res) { return res.ok ? res.json() : { ids: [] }; })
+          .then(function (data) {
+            if (state.q !== q) return; // 已经改成别的词了
+            var hits = Object.create(null);
+            (data.ids || []).forEach(function (id) { hits[id] = true; });
+            state.promptHits = hits;
+            render();
+          })
+          .catch(function () { state.promptHits = null; render(); });
+      }, 120);
     });
 
     els.sort.addEventListener('change', function () {
@@ -1569,6 +1606,9 @@
     });
 
     $$('[data-upload]').forEach(function (b) { b.addEventListener('click', openUpload); });
+    els.resultsFoot.addEventListener('click', function (e) {
+      if (e.target.closest('#loadMore')) { state.limit += PAGE; render(); }
+    });
     els.manageCollections.addEventListener('click', openCollections);
     els.collectionClose.addEventListener('click', closeCollections);
 

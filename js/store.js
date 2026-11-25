@@ -260,6 +260,15 @@
 
     resync: resync,
 
+    /** 取单条完整详情（含提示词）并合并进内存快照；列表载荷里没有 prompt。 */
+    detail: function (id) {
+      return request('GET', '/api/assets/' + encodeURIComponent(id)).then(function (full) {
+        var a = index[id];
+        if (a && full) Object.keys(full).forEach(function (k) { a[k] = full[k]; });
+        return full;
+      });
+    },
+
     /* ---------------- 集合（新建 / 重命名 / 排序 / 删除） ---------------- */
 
     createCollection: function (name) {

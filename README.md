@@ -7,8 +7,10 @@
 ```bash
 npm install        # 只装 sharp（缩略图生成用）
 npm start          # http://127.0.0.1:7788
-npm test           # 后端接口与扫描的 6 个用例
+npm test           # 后端接口与扫描的 12 个用例
 npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
+node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的提示词生图集（26,458 条）
+node tools/import-prompts.mjs --dry-run  # 只统计不写库
 ```
 
 端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。

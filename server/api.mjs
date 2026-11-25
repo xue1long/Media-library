@@ -10,7 +10,7 @@ import {
   collectionExists
 } from './db.mjs';
 import { scanEagle } from './scan.mjs';
-import { thumbFile, purgeThumbs } from './thumbs.mjs';
+import { thumbFile, purgeThumbs, originalFile } from './thumbs.mjs';
 
 const MIME = {
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -131,17 +131,21 @@ function safeName(name) {
   return base.slice(-120) || 'upload';
 }
 
-/** 原图在哪里：Eagle/上传看 origin，种子素材看项目内的 src。找不到就是没有。 */
-function resolveOriginal(asset, root) {
-  if (asset.origin && asset.origin.path && asset.origin.file) {
-    const file = path.join(asset.origin.path, asset.origin.file);
-    return fs.existsSync(file) ? file : null;
-  }
-  if (asset.src) {
-    const file = path.join(root, asset.src);
-    return fs.existsSync(file) ? file : null;
-  }
-  return null;
+/** 原图在哪里：Eagle/上传/生图集看 origin，种子素材看项目内的 src。找不到就是没有。 */
+function resolveOriginal(asset, root, frame = 0) {
+  const file = originalFile(asset, root, frame);
+  return file && fs.existsSync(file) ? file : null;
+}
+
+/** 列表载荷不放提示词与 origin 细节（1390 万字 + 2.6 万条路径）：点开时再用 /api/assets/:id 取。 */
+function briefAsset(asset) {
+  const out = publicAsset(asset);
+  if (!out) return out;
+  delete out.prompt;
+  const origin = out.origin || {};
+  delete out.origin;
+  out.remote = !!(origin.system && origin.system !== 'seed');
+  return out;
 }
 
 function typeFromExt(ext) {  if (['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'].includes(ext)) return 'video';
@@ -161,8 +165,8 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       lastScanAt: metaGet(db, 'lastScanAt'),
       collections: collectionSummary(db),
       stats: statsOf(db),
-      assets: listAssets(db).map(publicAsset),
-      trash: listTrash(db).map(publicAsset)
+      assets: listAssets(db).map(briefAsset),
+      trash: listTrash(db).map(briefAsset)
     };
     return bootstrapCache;
   }
@@ -241,6 +245,15 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       if (method === 'GET' && p === '/api/stats') {
         return sendJson(req, res, { ...statsOf(db), counts: counts(db) });
       }
+      // 提示词不在首屏快照里，全文检索走服务端。
+      if (method === 'GET' && p === '/api/search') {
+        const q = String(url.searchParams.get('q') || '').trim();
+        if (q.length < 2) return sendJson(req, res, { ids: [] });
+        const rows = db.prepare(
+          "SELECT id FROM assets WHERE deletedAt IS NULL AND prompt LIKE ? LIMIT 2000"
+        ).all('%' + q.replace(/[%_]/g, '') + '%');
+        return sendJson(req, res, { ids: rows.map((r) => r.id) });
+      }
       if (method === 'GET' && p === '/api/export') {
         return sendJson(req, res, {
           schemaVersion: Number(metaGet(db, 'schemaVersion') || 1),
@@ -307,7 +320,7 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       if (method === 'GET' && thumb) {
         const asset = getAsset(db, thumb[1]);
         if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
-        const t = await thumbFile(db, asset, libraryDir);
+        const t = await thumbFile(db, asset, libraryDir, root, Number(url.searchParams.get('frame') || 0));
         if (!t) return sendJson(req, res, { error: '无缩略图' }, 404);
         res.setHeader('X-Thumb-Source', t.source);
         return sendFile(req, res, t.file);
@@ -317,7 +330,7 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       if (method === 'GET' && file) {
         const asset = getAsset(db, file[1]);
         if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
-        const target = resolveOriginal(asset, root);
+        const target = resolveOriginal(asset, root, Number(url.searchParams.get('frame') || 0));
         if (!target) return sendJson(req, res, { error: '原始文件不存在' }, 404);
         return sendFile(req, res, target, { download: url.searchParams.has('download') });
       }

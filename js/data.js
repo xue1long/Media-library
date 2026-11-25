@@ -30,7 +30,7 @@
     if (!asset) return null;
     // 真实素材的色系由缩略图采样得到（colour）；没有就是没有，不编一个。
     if (asset.colour) return asset.colour;
-    var real = asset.src || (asset.origin && asset.origin.system && asset.origin.system !== 'seed');
+    var real = asset.src || asset.remote || (asset.origin && asset.origin.system && asset.origin.system !== 'seed');
     if (real) return null;
     var n = typeof asset.art === 'number' ? asset.art : 0;
     return PALETTES[n % PALETTES.length];

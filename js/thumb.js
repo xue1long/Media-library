@@ -114,6 +114,23 @@
     return '<img class="art" src="' + asset.src + '" alt="" loading="lazy" decoding="async">';
   }
 
+  // 服务端托管的真实图（提示词生图集 / Eagle / 上传）走 /api/thumb/<id>?frame=N。
+  function remotePhoto(asset) {
+    var frame = typeof asset.frame === 'number' ? asset.frame : 0;
+    return '<img class="art" src="/api/thumb/' + encodeURIComponent(asset.id) + '?frame=' + frame + '" alt="" loading="lazy" decoding="async">';
+  }
+
+  function isRemote(asset) {
+    if (asset.remote) return true;
+    return !!(asset.origin && asset.origin.system && asset.origin.system !== 'seed');
+  }
+
+  function picture(asset) {
+    if (isRemote(asset)) return remotePhoto(asset);
+    if (asset.src) return photo(asset);
+    return null;
+  }
+
   function artSVG(asset, suffix) {
     var uid = uidFor(asset, suffix);
     var pal = PALETTES[asset.art % PALETTES.length];
@@ -164,7 +181,8 @@
   }
 
   function artOnly(asset) {
-    if (asset.src) return photo(asset);
+    var pic = picture(asset);
+    if (pic) return pic;
     if (asset.type === 'article') return articleSVG(asset, '-d');
     if (asset.type === 'doc') return docSVG(asset, '-d');
     return artSVG(asset, '-d');
@@ -173,7 +191,8 @@
   function media(asset, opts) {
     opts = opts || {};
     var label = String(asset.ext || asset.type || 'FILE').toUpperCase();
-    var svg = asset.src ? photo(asset) : (asset.type === 'article' ? articleSVG(asset, '') : asset.type === 'doc' ? docSVG(asset, '') : artSVG(asset, ''));
+    var pic = picture(asset);
+    var svg = pic || (asset.type === 'article' ? articleSVG(asset, '') : asset.type === 'doc' ? docSVG(asset, '') : artSVG(asset, ''));
     var classes = 'media' + (asset.status === 'error' ? ' is-error' : '') + (opts.large ? ' media-lg' : '');
     var html = '<div class="' + classes + '">' + svg +
       '<span class="badge">' + label + '</span>';
@@ -199,7 +218,8 @@
   }
 
   function mini(asset) {
-    if (asset.src) return photo(asset);
+    var pic = picture(asset);
+    if (pic) return pic;
     if (asset.type === 'article') return articleSVG(asset, '-m');
     if (asset.type === 'doc') return docSVG(asset, '-m');
     return artSVG(asset, '-m');

@@ -126,7 +126,7 @@ test('彻底删除要先移入回收站，并清掉缩略图缓存', async () =>
   const tooEarly = await json('/api/assets/' + b.id, { method: 'DELETE' });
   assert.equal(tooEarly.status, 409);
 
-  const cached = path.join(library, 'thumbs', b.id + '.webp');
+  const cached = path.join(library, 'thumbs', b.id + '#0.webp');
   fs.writeFileSync(cached, PNG); // 假装派生缓存存在
   await json('/api/assets/' + b.id + '/trash', { method: 'POST' });
   const purged = await json('/api/assets/' + b.id, { method: 'DELETE' });
@@ -143,7 +143,7 @@ test('缩略图：复用 Eagle 自带的，且二次请求命中缓存', async (
 
   const first = await api('/api/thumb/' + a.id);
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get('x-thumb-source'), 'eagle');
+  assert.equal(first.headers.get('x-thumb-source'), 'source');
   const etag = first.headers.get('etag');
   await first.arrayBuffer();
 
@@ -229,6 +229,60 @@ test('删除集合时素材回到未分类', async () => {
   assert.equal(after.body.collections.length, 0);
 });
 
+test('多帧素材按帧取缩略图与原文件；提示词检索走服务端', async () => {
+  const { insertAsset } = await import('../server/db.mjs');
+  const dir = path.join(tmp, 'gallery');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'frame0.png'), PNG);
+  fs.writeFileSync(path.join(dir, 'frame1.png'), PNG);
+
+  insertAsset(app.db, {
+    id: 'AW-8001',
+    title: '多帧样例',
+    type: 'image',
+    collection: 'AI 生图参考',
+    tags: ['Imge-2', '3D 渲染'],
+    ext: 'PNG',
+    dims: '10 × 10',
+    bytes: PNG.length,
+    createdAt: '2026-01-01T00:00:00',
+    updatedAt: '2026-01-01T00:00:00',
+    favorite: false,
+    status: 'ready',
+    desc: '',
+    source: 'https://example.com/multi',
+    prompt: '一只毛绒鲸鱼在东京高层工作室里画机械蝴蝶',
+    credit: '样例作者 · 提示词生图集',
+    license: 'CC BY 4.0',
+    frames: [0, 1],
+    thumb: 'ready',
+    origin: { system: 'gallery', id: 'prompts:test-1', path: dir, files: ['frame0.png', 'frame1.png'], thumbs: ['frame0.png', 'frame1.png'] },
+    dirty: [],
+    deletedAt: null,
+    schemaVersion: 1
+  });
+
+  const f0 = await api('/api/thumb/AW-8001?frame=0');
+  assert.equal(f0.status, 200);
+  assert.equal(f0.headers.get('x-thumb-source'), 'source');
+  await f0.arrayBuffer();
+
+  const f1 = await api('/api/file/AW-8001?frame=1');
+  assert.equal(f1.status, 200);
+  assert.equal(f1.headers.get('content-type'), 'image/png');
+  await f1.arrayBuffer();
+
+  const over = await api('/api/thumb/AW-8001?frame=9');
+  assert.equal(over.status, 404);
+
+  const hit = await json('/api/search?q=' + encodeURIComponent('机械蝴蝶'));
+  assert.equal(hit.status, 200);
+  assert.ok(hit.body.ids.includes('AW-8001'), '提示词命中应由服务端返回');
+
+  const miss = await json('/api/search?q=' + encodeURIComponent('不存在的词'));
+  assert.deepEqual(miss.body.ids, []);
+});
+
 test('文件地址接口给的是真实绝对路径，文件不在时 404', async () => {
   const boot = await json('/api/bootstrap');
   const a = byOrigin(boot.body.assets, 'AAA');
@@ -255,11 +309,17 @@ test('种子素材的提示词、署名与授权不会被字段契约吞掉', as
   try {
     const base = 'http://127.0.0.1:' + seeded.port;
     const boot = await (await fetch(base + '/api/bootstrap')).json();
-    const withPrompt = boot.assets.filter((a) => a.prompt);
-    assert.ok(withPrompt.length >= 10, '提示词必须完整落库，实际 ' + withPrompt.length + ' 条');
-    assert.ok(withPrompt.every((a) => a.credit && a.license), 'CC BY 素材的署名与授权必须保留');
+    // 提示词太大（生图集 1390 万字），不进首屏快照，只按 id 取。
+    assert.ok(boot.assets.every((a) => !('prompt' in a)), 'bootstrap 不应携带提示词');
 
-    const one = withPrompt[0];
+    const candidates = boot.assets.filter((a) => a.credit && a.license);
+    assert.ok(candidates.length >= 10, '署名与授权必须完整落库，实际 ' + candidates.length + ' 条');
+
+    const one = boot.assets.find((a) => a.id === 'AW-3101');
+    const full = await (await fetch(base + '/api/assets/' + one.id)).json();
+    assert.ok(full.prompt && full.prompt.length > 20, '完整详情必须带提示词');
+    assert.ok(full.credit && full.license, 'CC BY 素材的署名与授权必须保留');
+
     const patched = await fetch(base + '/api/assets/' + one.id, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
