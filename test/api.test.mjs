@@ -235,7 +235,8 @@ test('删除集合时素材回到未分类', async () => {
 
 test('多帧素材按帧取缩略图与原文件；提示词检索走服务端', async () => {
   const { insertAsset } = await import('../server/db.mjs');
-  const dir = path.join(tmp, 'gallery');
+  // 放在库内，顺便验证彻底删除会连帧文件一起清掉。
+  const dir = path.join(library, 'gallery', 'test');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'frame0.png'), PNG);
   fs.writeFileSync(path.join(dir, 'frame1.png'), PNG);
@@ -285,6 +286,13 @@ test('多帧素材按帧取缩略图与原文件；提示词检索走服务端',
 
   const miss = await json('/api/search?q=' + encodeURIComponent('不存在的词'));
   assert.deepEqual(miss.body.ids, []);
+
+  // 彻底删除：库里这一条的帧文件要清掉，不留孤儿。
+  await json('/api/assets/AW-8001/trash', { method: 'POST' });
+  const purged = await json('/api/assets/AW-8001', { method: 'DELETE' });
+  assert.equal(purged.status, 200);
+  assert.equal(fs.existsSync(path.join(dir, 'frame0.png')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'frame1.png')), false);
 });
 
 test('文件地址接口给的是真实绝对路径，文件不在时 404', async () => {

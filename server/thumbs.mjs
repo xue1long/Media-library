@@ -86,4 +86,12 @@ export function purgeThumbs(libraryDir, asset) {
   } catch {}
   const origin = asset.origin || {};
   if (origin.system === 'upload' && origin.path) fs.rmSync(origin.path, { recursive: true, force: true });
+  // 已本地化的多帧素材：删掉该素材引用的帧文件，但只在库内删（外面的一律不碰）。
+  const inside = path.resolve(libraryDir) + path.sep;
+  const base = origin.path ? path.resolve(origin.path) + path.sep : '';
+  if (base.startsWith(inside)) {
+    for (const rel of [...(origin.files || []), ...(origin.thumbs || [])]) {
+      if (rel) fs.rmSync(path.join(base, rel), { force: true });
+    }
+  }
 }

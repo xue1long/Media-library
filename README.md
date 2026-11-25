@@ -11,6 +11,8 @@ npm test           # 后端接口与扫描的 12 个用例
 npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
 node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的提示词生图集（26,458 条）
 node tools/import-prompts.mjs --dry-run  # 只统计不写库
+node tools/localize-prompts.mjs          # 把生图集图片复制进 library/gallery（8.5 GB），之后不依赖外部仓库
+node tools/localize-prompts.mjs --verify # 只检查复制是否完整
 ```
 
 端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。
