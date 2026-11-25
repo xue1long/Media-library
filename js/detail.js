@@ -26,6 +26,7 @@
     star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.6-4.8 2.6.9-5.4L4.2 9.7l5.4-.8Z"/></svg>',
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg>',
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 0 0-5.7-5.7L11.4 7"/><path d="M14 10a4 4 0 0 0-5.7 0l-2.6 2.6a4 4 0 0 0 5.7 5.7L12.6 17"/></svg>',
+    path: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h4.5l2 2H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5Z"/></svg>',
     pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
@@ -213,6 +214,24 @@
     return Promise.resolve(legacyCopy(text));
   }
 
+  // 文件地址只能由服务端给（种子素材的绝对路径浏览器不知道）；文件不在就报错，不复制坏路径。
+  function copyFilePath(target, btn) {
+    fetch('/api/assets/' + encodeURIComponent(target.id) + '/file-path')
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || '原始文件不存在');
+          return data.path;
+        });
+      })
+      .then(function (filePath) {
+        if (btn) btn.title = filePath;
+        return copyRaw(filePath).then(function (ok) {
+          toast(ok ? '已复制文件地址' : '复制失败，请手动复制：' + filePath, ok ? '' : 'error');
+        });
+      })
+      .catch(function (err) { toast(err.message, 'error'); });
+  }
+
   function renderArticleStage() {
     var p1 = '这篇图文围绕「' + asset.title + '」组织，来自「' + asset.collection + '」集合。编辑保留了原始裁切与留白，方便直接放进栏目页。';
     var p2 = '正文建议沿用现有的段落节奏：先给出场景，再展开细节，最后落到可执行的下一步。图片说明保持一行，避免与图注重复。';
@@ -365,6 +384,7 @@
     html += '<div class="insp-actions">' +
       '<button class="btn btn-primary btn-sm" type="button" data-act="download">' + ICON.download + '下载原文件</button>' +
       '<button class="btn btn-secondary btn-sm" type="button" data-act="copy">' + ICON.link + '复制链接</button>' +
+      '<button class="btn btn-secondary btn-sm" type="button" data-act="copy-path" title="复制原始文件在磁盘上的完整路径">' + ICON.path + '复制文件地址</button>' +
       '<button class="btn btn-secondary btn-sm" type="button" data-act="fav" aria-pressed="' + on + '">' + ICON.star + (on ? '已收藏' : '收藏') + '</button>' +
       '</div>';
 
@@ -586,6 +606,9 @@
         }
         if (kind === 'copy-prompt') {
           copyRaw(asset.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? '' : 'error'); });
+        }
+        if (kind === 'copy-path') {
+          copyFilePath(asset, act);
         }
         if (kind === 'fav') toggleFav();
         return;

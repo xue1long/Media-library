@@ -733,6 +733,24 @@
     return Promise.resolve(V.legacyCopy(text));
   }
 
+  // 文件地址只能由服务端给（种子素材的绝对路径浏览器不知道）；文件不在就报错，不复制坏路径。
+  function copyFilePath(asset, btn) {
+    fetch('/api/assets/' + encodeURIComponent(asset.id) + '/file-path')
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || '原始文件不存在');
+          return data.path;
+        });
+      })
+      .then(function (filePath) {
+        if (btn) btn.title = filePath;
+        return copyRaw(filePath).then(function (ok) {
+          toast(ok ? '已复制文件地址' : '复制失败，请手动复制：' + filePath, ok ? 'ok' : 'error');
+        });
+      })
+      .catch(function (err) { toast(err.message, 'error'); });
+  }
+
   function swatchRow(currentKey) {
     return '<div class="color-row">' + D.PALETTES.map(function (k) {
       return '<button class="swatch" type="button" data-swatch="' + k + '" aria-pressed="' + (currentKey === k ? 'true' : 'false') +
@@ -796,6 +814,7 @@
     html += '<div class="drawer-actions">' +
       '<button class="btn btn-primary btn-sm" type="button" data-action="download">下载原文件</button>' +
       '<button class="btn btn-secondary btn-sm" type="button" data-action="copy">复制链接</button>' +
+      '<button class="btn btn-secondary btn-sm" type="button" data-action="copy-path" title="复制原始文件在磁盘上的完整路径">复制文件地址</button>' +
       '<button class="btn btn-secondary btn-sm" type="button" data-action="fav" aria-pressed="' + on + '">' + ICON.star + (on ? '已收藏' : '收藏') + '</button>' +
       (inTrash ? '<button class="btn btn-secondary btn-sm" type="button" data-action="restore">恢复到素材库</button>' : '') +
       '</div>';
@@ -1651,6 +1670,9 @@
         }
         if (act === 'copy-prompt') {
           copyRaw(a.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+        }
+        if (act === 'copy-path') {
+          copyFilePath(a, action);
         }
         if (act === 'fav') toggleFavorite(a.id);
         if (act === 'retry') {

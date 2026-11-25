@@ -229,6 +229,24 @@ test('删除集合时素材回到未分类', async () => {
   assert.equal(after.body.collections.length, 0);
 });
 
+test('文件地址接口给的是真实绝对路径，文件不在时 404', async () => {
+  const boot = await json('/api/bootstrap');
+  const a = byOrigin(boot.body.assets, 'AAA');
+
+  const ok = await json('/api/assets/' + a.id + '/file-path');
+  assert.equal(ok.status, 200);
+  assert.ok(ok.body.path.includes('AAA.info'), '路径应指向 Eagle 条目目录，实际 ' + ok.body.path);
+  assert.ok(fs.existsSync(ok.body.path), '返回的路径必须真实存在');
+
+  fs.renameSync(ok.body.path, ok.body.path + '.bak');
+  const missing = await json('/api/assets/' + a.id + '/file-path');
+  assert.equal(missing.status, 404);
+  fs.renameSync(ok.body.path + '.bak', ok.body.path);
+
+  const gone = await json('/api/assets/AW-9999/file-path');
+  assert.equal(gone.status, 404);
+});
+
 test('种子素材的提示词、署名与授权不会被字段契约吞掉', async () => {
   // 这三项曾经因为表结构缺列而静默丢失：界面按 if (a.prompt) 渲染，少了就是整块消失。
   const seeded = await startServer({

@@ -131,8 +131,20 @@ function safeName(name) {
   return base.slice(-120) || 'upload';
 }
 
-function typeFromExt(ext) {
-  if (['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'].includes(ext)) return 'video';
+/** 原图在哪里：Eagle/上传看 origin，种子素材看项目内的 src。找不到就是没有。 */
+function resolveOriginal(asset, root) {
+  if (asset.origin && asset.origin.path && asset.origin.file) {
+    const file = path.join(asset.origin.path, asset.origin.file);
+    return fs.existsSync(file) ? file : null;
+  }
+  if (asset.src) {
+    const file = path.join(root, asset.src);
+    return fs.existsSync(file) ? file : null;
+  }
+  return null;
+}
+
+function typeFromExt(ext) {  if (['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'].includes(ext)) return 'video';
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'tif', 'tiff', 'svg', 'heic'].includes(ext)) return 'image';
   return 'doc';
 }
@@ -305,11 +317,18 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       if (method === 'GET' && file) {
         const asset = getAsset(db, file[1]);
         if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
-        let target = null;
-        if (asset.origin && asset.origin.path && asset.origin.file) target = path.join(asset.origin.path, asset.origin.file);
-        else if (asset.src) target = path.join(root, asset.src);
-        if (!target || !fs.existsSync(target)) return sendJson(req, res, { error: '原始文件不存在' }, 404);
+        const target = resolveOriginal(asset, root);
+        if (!target) return sendJson(req, res, { error: '原始文件不存在' }, 404);
         return sendFile(req, res, target, { download: url.searchParams.has('download') });
+      }
+
+      const filePath = /^\/api\/assets\/([^/]+)\/file-path$/.exec(p);
+      if (method === 'GET' && filePath) {
+        const asset = getAsset(db, filePath[1]);
+        if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
+        const target = resolveOriginal(asset, root);
+        if (!target) return sendJson(req, res, { error: '原始文件不存在，来源可能已失效' }, 404);
+        return sendJson(req, res, { path: target });
       }
 
       const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore))?$/.exec(p);
