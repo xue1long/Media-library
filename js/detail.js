@@ -178,7 +178,8 @@
   // 帧的取值就是帧序号（生图集）或构图种子（种子素材）；服务端托管的走 /api/thumb?frame=N。
   function frameAsset(frameValue, idx) {
     return {
-      id: asset.id, art: frameValue, frame: typeof idx === 'number' ? idx : 0, remote: isRemoteAsset(asset),
+      id: asset.id, art: frameValue, frame: typeof idx === 'number' ? idx : 0,
+      remote: isRemoteAsset(asset) && asset.thumb !== 'none',
       type: asset.type, status: asset.status,
       dims: asset.dims, pages: asset.pages, ext: asset.ext, duration: asset.duration, src: asset.src
     };
@@ -437,6 +438,12 @@
         '<pre class="prompt-block">' + esc(asset.prompt) + '</pre></section>';
     }
 
+    if (asset.body) {
+      html += '<section><div class="sec-title"><span>正文</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-act="copy-body">复制</button></div>' +
+        '<pre class="prompt-block body-block">' + esc(asset.body) + '</pre></section>';
+    }
+
     html += '<section><div class="sec-title"><span>标签</span><span>' + asset.tags.length + ' 个</span></div>' +
       '<div class="tag-edit" id="tagEdit">' +
         asset.tags.map(function (t) {
@@ -615,6 +622,9 @@
         if (kind === 'copy-prompt') {
           copyRaw(asset.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? '' : 'error'); });
         }
+        if (kind === 'copy-body') {
+          copyRaw(asset.body || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? '' : 'error'); });
+        }
         if (kind === 'copy-path') {
           copyFilePath(asset, act);
         }
@@ -652,8 +662,8 @@
     asset = requested ? S.byId(requested) : S.assets()[0];
     if (!asset) return renderMissing();
     version = asset.version || '';
-    // 提示词不在列表载荷里，点开这页时补一次完整详情。
-    if ('prompt' in asset) return renderAll();
+    // 提示词与正文不在列表载荷里，点开这页时补一次完整详情。
+    if ('prompt' in asset && 'body' in asset) return renderAll();
     return S.detail(asset.id).then(function () {
       asset = S.byId(asset.id) || asset;
       renderAll();

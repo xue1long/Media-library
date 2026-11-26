@@ -28,6 +28,7 @@
   function statusPill(a) {
     if (a.status === 'ready') return '<span class="status-pill ok"><span class="dot dot-ok"></span>已就绪</span>';
     if (a.status === 'processing') return '<span class="status-pill processing"><span class="dot dot-warn"></span>转码中</span>';
+    if (a.status === 'index-only') return '<span class="status-pill index-only"><span class="dot dot-warn"></span>仅索引</span>';
     return '<span class="status-pill error"><span class="dot dot-danger"></span>预览失败</span>';
   }
 

@@ -785,7 +785,8 @@
   // 多图素材：预览按当前帧渲染，帧切换只重画左栏，不动右栏滚动位置。
   function frameAssetOf(a, art, idx) {
     return {
-      id: a.id, art: art, frame: typeof idx === 'number' ? idx : 0, remote: isRemoteAsset(a),
+      id: a.id, art: art, frame: typeof idx === 'number' ? idx : 0,
+      remote: isRemoteAsset(a) && a.thumb !== 'none',
       type: a.type, status: a.status,
       dims: a.dims, pages: a.pages, ext: a.ext, duration: a.duration, src: a.src
     };
@@ -877,6 +878,12 @@
       html += '<section><div class="sec-title"><span>提示词</span>' +
         '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-prompt">复制</button></div>' +
         '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
+    }
+
+    if (a.body) {
+      html += '<section><div class="sec-title"><span>正文</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button></div>' +
+        '<pre class="prompt-block body-block">' + esc(a.body) + '</pre></section>';
     }
 
     html += '<section><div class="sec-title"><span>标签</span><span>' + a.tags.length + ' 个</span></div><div class="tag-edit" id="tagEdit">' +
@@ -986,8 +993,8 @@
     drawerAnchor = anchor || document.querySelector('[data-id="' + id + '"]');
     state.frame = 0;
     renderDrawer(id);
-    // 提示词不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
-    if (!('prompt' in a)) {
+    // 提示词与正文不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
+    if (!('prompt' in a) || !('body' in a)) {
       S.detail(id).then(function () { if (state.openId === id) renderDrawer(id); }).catch(function () {});
     }
     els.drawer.inert = false;
@@ -1710,6 +1717,9 @@
         }
         if (act === 'copy-prompt') {
           copyRaw(a.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+        }
+        if (act === 'copy-body') {
+          copyRaw(a.body || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
         }
         if (act === 'copy-path') {
           copyFilePath(a, action);

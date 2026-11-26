@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS assets (
   prompt TEXT,
   credit TEXT,
   license TEXT,
+  body TEXT,
   art INTEGER,
   frames TEXT NOT NULL DEFAULT '[]',
   src TEXT,
@@ -94,7 +95,7 @@ export function openDb(libraryDir) {
 /** 字段只增不删（管理架构 10.3）：老库补列，不重建表。 */
 function ensureColumns(db) {
   const have = new Set(db.prepare('PRAGMA table_info(assets)').all().map((r) => r.name));
-  for (const [name, type] of [['prompt', 'TEXT'], ['credit', 'TEXT'], ['license', 'TEXT']]) {
+  for (const [name, type] of [['prompt', 'TEXT'], ['credit', 'TEXT'], ['license', 'TEXT'], ['body', 'TEXT']]) {
     if (!have.has(name)) db.exec(`ALTER TABLE assets ADD COLUMN ${name} ${type}`);
   }
 }

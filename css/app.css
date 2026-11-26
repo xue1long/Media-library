@@ -1038,3 +1038,7 @@ textarea.inline-edit { min-height: 78px; line-height: 1.6; resize: vertical; pad
 }
 .coll-row .icon-btn { width: 26px; height: 26px; }
 .coll-row .icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+/* 正文块（字幕 / 转录）：比提示词长，给更高的滚动区 */
+.body-block { max-height: 340px; }
+.status-pill.index-only { border-color: color-mix(in oklch, var(--warn) 45%, var(--border)); color: var(--warn); }

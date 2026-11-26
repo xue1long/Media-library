@@ -126,7 +126,8 @@
   }
 
   function picture(asset) {
-    if (isRemote(asset)) return remotePhoto(asset);
+    // 没有封面（thumb='none'）的服务端素材要退回占位构图，否则 <img> 只会显示一张破图。
+    if (isRemote(asset) && asset.thumb !== 'none') return remotePhoto(asset);
     if (asset.src) return photo(asset);
     return null;
   }

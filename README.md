@@ -15,6 +15,9 @@ node tools/localize-prompts.mjs          # 把生图集图片复制进 library/g
 node tools/localize-prompts.mjs --verify # 只检查复制是否完整
 node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本(921) 与自建素材(56)，图片一并复制进库
 node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写到 reports/
+node tools/import-bili.mjs               # 导入视频转录（CSV 3,412 条全集 + 产物补正文），封面本地优先、缺的下载
+node tools/import-bili.mjs --dry-run     # 只统计
+node tools/import-bili.mjs --no-download # 完全离线，只挂本地已有封面
 cp .env.example .env                     # 填 LLM 三项（打标用，见下）
 npm run collect:mj                       # 采集 → 打标 → 导入（一条命令）
 npm run collect:mj -- --pages 1          # 只抓 1 页（冒烟）

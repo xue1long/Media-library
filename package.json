@@ -9,7 +9,7 @@
     "scan": "node tools/scan.mjs",
     "collect:mj": "node tools/collect-mj.mjs",
     "import:mj": "node tools/import-mj.mjs",
-    "test": "node --test test/api.test.mjs test/import-mj.test.mjs"
+    "test": "node --test test/api.test.mjs test/import-mj.test.mjs test/import-bili.test.mjs"
   },
   "dependencies": {
     "js-yaml": "^4.1.1",

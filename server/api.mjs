@@ -137,11 +137,12 @@ function resolveOriginal(asset, root, frame = 0) {
   return file && fs.existsSync(file) ? file : null;
 }
 
-/** 列表载荷不放提示词与 origin 细节（1390 万字 + 2.6 万条路径）：点开时再用 /api/assets/:id 取。 */
+/** 列表载荷不放正文与提示词（生图集 1390 万字 + 直 1,596 份转录），点开时再用 /api/assets/:id 取。 */
 function briefAsset(asset) {
   const out = publicAsset(asset);
   if (!out) return out;
   delete out.prompt;
+  delete out.body;
   const origin = out.origin || {};
   delete out.origin;
   out.remote = !!(origin.system && origin.system !== 'seed');
@@ -155,11 +156,41 @@ function typeFromExt(ext) {  if (['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'].inc
 
 export function createApi({ db, root, libraryDir, eagleDir }) {
   let bootstrapCache = null;
-  const touch = () => { bootstrapCache = null; };
+  // 首屏载荷 20MB 级：JSON.stringify 与 gzip 各做一次就缓存住，否则每个请求都阻塞事件循环好几秒。
+  let bootstrapEncoded = null;
+  const touch = () => { bootstrapCache = null; bootstrapEncoded = null; };
 
-  function bootstrapBody() {
-    if (bootstrapCache) return bootstrapCache;
-    bootstrapCache = {
+  function sendBootstrap(req, res) {
+    if (!bootstrapCache) bootstrapCache = buildBootstrap();
+    if (!bootstrapEncoded) {
+      const raw = Buffer.from(JSON.stringify(bootstrapCache));
+      bootstrapEncoded = {
+        etag: '"' + crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 20) + '"',
+        raw,
+        gzip: zlib.gzipSync(raw)
+      };
+    }
+    const enc = bootstrapEncoded;
+    if (req.headers['if-none-match'] === enc.etag) {
+      res.writeHead(304, { ETag: enc.etag, 'Cache-Control': 'no-cache' });
+      return res.end();
+    }
+    const wantsGzip = String(req.headers['accept-encoding'] || '').includes('gzip');
+    const payload = wantsGzip ? enc.gzip : enc.raw;
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': payload.length,
+      ETag: enc.etag,
+      'Cache-Control': 'no-cache',
+      Vary: 'Accept-Encoding'
+    };
+    if (wantsGzip) headers['Content-Encoding'] = 'gzip';
+    res.writeHead(200, headers);
+    res.end(payload);
+  }
+
+  function buildBootstrap() {
+    return {
       schemaVersion: Number(metaGet(db, 'schemaVersion') || 1),
       generatedAt: now(),
       lastScanAt: metaGet(db, 'lastScanAt'),
@@ -168,7 +199,6 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       assets: listAssets(db).map(briefAsset),
       trash: listTrash(db).map(briefAsset)
     };
-    return bootstrapCache;
   }
 
   async function uploadAsset(req, res, url) {
@@ -240,18 +270,19 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
 
     try {
       if (method === 'GET' && p === '/api/bootstrap') {
-        return sendJson(req, res, bootstrapBody());
+        return sendBootstrap(req, res);
       }
       if (method === 'GET' && p === '/api/stats') {
         return sendJson(req, res, { ...statsOf(db), counts: counts(db) });
       }
-      // 提示词不在首屏快照里，全文检索走服务端。
+      // 提示词与正文不在首屏快照里，全文检索走服务端。
       if (method === 'GET' && p === '/api/search') {
         const q = String(url.searchParams.get('q') || '').trim();
         if (q.length < 2) return sendJson(req, res, { ids: [] });
+        const like = '%' + q.replace(/[%_]/g, '') + '%';
         const rows = db.prepare(
-          "SELECT id FROM assets WHERE deletedAt IS NULL AND prompt LIKE ? LIMIT 2000"
-        ).all('%' + q.replace(/[%_]/g, '') + '%');
+          'SELECT id FROM assets WHERE deletedAt IS NULL AND (prompt LIKE ? OR body LIKE ?) LIMIT 2000'
+        ).all(like, like);
         return sendJson(req, res, { ids: rows.map((r) => r.id) });
       }
       if (method === 'GET' && p === '/api/export') {
