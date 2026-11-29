@@ -16,12 +16,12 @@ export function localIso(date = new Date()) {
 // 派生字段（系统写、人不可改，I7）与人工字段（PATCH 白名单）分开列。
 export const DERIVED_FIELDS = [
   'id', 'type', 'ext', 'dims', 'width', 'height', 'bytes', 'colour',
-  'thumb', 'createdAt', 'updatedAt', 'shotAt', 'art', 'frames', 'src',
+  'thumb', 'createdAt', 'updatedAt', 'shotAt', 'publishedAt', 'art', 'frames', 'src',
   'origin', 'importBatch', 'deletedAt', 'schemaVersion'
 ];
 export const HUMAN_FIELDS = [
   'title', 'collection', 'tags', 'desc', 'source', 'status', 'version',
-  'author', 'uses', 'lastUsed', 'favorite', 'pages', 'duration', 'prompt'
+  'author', 'uses', 'lastUsed', 'favorite', 'rating', 'pages', 'duration', 'prompt', 'body'
 ];
 
 const JSON_FIELDS = new Set(['tags', 'frames', 'origin', 'dirty']);
@@ -95,7 +95,7 @@ export function openDb(libraryDir) {
 /** 字段只增不删（管理架构 10.3）：老库补列，不重建表。 */
 function ensureColumns(db) {
   const have = new Set(db.prepare('PRAGMA table_info(assets)').all().map((r) => r.name));
-  for (const [name, type] of [['prompt', 'TEXT'], ['credit', 'TEXT'], ['license', 'TEXT'], ['body', 'TEXT']]) {
+  for (const [name, type] of [['prompt', 'TEXT'], ['credit', 'TEXT'], ['license', 'TEXT'], ['body', 'TEXT'], ['bodyClean', 'TEXT'], ['publishedAt', 'TEXT'], ['rating', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!have.has(name)) db.exec(`ALTER TABLE assets ADD COLUMN ${name} ${type}`);
   }
 }

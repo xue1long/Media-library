@@ -5,12 +5,15 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {
   getAsset, listAssets, listTrash, insertAsset, writeAsset, trashAsset, restoreAsset,
-  purgeAsset, nextId, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, localIso,
+  purgeAsset, nextId, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, metaSet, localIso,
   createCollection, renameCollection, deleteCollection, reorderCollections, validateCollectionName,
   collectionExists
 } from './db.mjs';
 import { scanEagle } from './scan.mjs';
 import { thumbFile, purgeThumbs, originalFile } from './thumbs.mjs';
+import { createPools } from './pools.mjs';
+import { LLM_PRESETS } from './llm-presets.mjs';
+import { pickProvider, tidyBody } from './tidy.mjs';
 
 const MIME = {
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -143,6 +146,7 @@ function briefAsset(asset) {
   if (!out) return out;
   delete out.prompt;
   delete out.body;
+  delete out.bodyClean;
   const origin = out.origin || {};
   delete out.origin;
   out.remote = !!(origin.system && origin.system !== 'seed');
@@ -154,9 +158,75 @@ function typeFromExt(ext) {  if (['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'].inc
   return 'doc';
 }
 
-export function createApi({ db, root, libraryDir, eagleDir }) {
-  let bootstrapCache = null;
-  // 首屏载荷 20MB 级：JSON.stringify 与 gzip 各做一次就缓存住，否则每个请求都阻塞事件循环好几秒。
+/* ── LLM 提供商设置：存 meta 表 JSON，接口只返回打码视图 ──────────── */
+const LLM_SETTINGS_KEY = 'llm_providers';
+
+function readLlmProviders(db) {
+  const raw = metaGet(db, LLM_SETTINGS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed.providers) ? parsed.providers : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 明文 key 永远不出服务端：只回“有没有”和末四位。 */
+function publicLlmProvider(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    base_url: p.base_url,
+    model: p.model,
+    supports_vision: !!p.supports_vision,
+    is_default: !!p.is_default,
+    has_key: !!p.api_key,
+    key_hint: p.api_key ? String(p.api_key).slice(-4) : '',
+    api: p.api || 'openai-completions',
+    chat_path: p.chat_path || '',
+    models_url: p.models_url || '',
+    updated_at: p.updated_at || ''
+  };
+}
+
+/** 合并写入：没带 api_key 的沿用同 id 旧 key；只允许一个默认。 */
+function normalizeLlmProviders(list, existing) {
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name || '').trim();
+    if (!name) continue;
+    const id = String(raw.id || crypto.randomUUID());
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const prev = byId.get(id) || {};
+    const key = typeof raw.api_key === 'string' && raw.api_key.trim() ? raw.api_key.trim() : (prev.api_key || '');
+    out.push({
+      id,
+      name: name.slice(0, 60),
+      base_url: String(raw.base_url || '').trim().slice(0, 300),
+      api_key: key,
+      model: String(raw.model || '').trim().slice(0, 80),
+      api: String(raw.api || 'openai-completions').trim().slice(0, 40),
+      chat_path: String(raw.chat_path || '').trim().slice(0, 120),
+      models_url: String(raw.models_url || '').trim().slice(0, 300),
+      supports_vision: !!raw.supports_vision,
+      is_default: !!raw.is_default,
+      updated_at: now()
+    });
+  }
+  let def = out.findIndex((p) => p.is_default);
+  if (def < 0 && out.length) def = 0;
+  out.forEach((p, i) => { p.is_default = i === def; });
+  return out;
+}
+
+export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
+  const pools = createPools({ dir: poolsDir || path.join(root, 'pools') });
+  let bootstrapCache = null;  // 首屏载荷 20MB 级：JSON.stringify 与 gzip 各做一次就缓存住，否则每个请求都阻塞事件循环好几秒。
   let bootstrapEncoded = null;
   const touch = () => { bootstrapCache = null; bootstrapEncoded = null; };
 
@@ -275,14 +345,115 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
       if (method === 'GET' && p === '/api/stats') {
         return sendJson(req, res, { ...statsOf(db), counts: counts(db) });
       }
+      // 打标池：集合 → 池文件 → 有序标签清单。UI 用它替代"全库频次 top-14"。
+      if (method === 'GET' && p === '/api/pools') {
+        return sendJson(req, res, pools.describe());
+      }
+      // LLM 提供商设置：列表（打码）/ 保存（合并 key）/ 测试连接 / 预设 / 拉取模型。
+      if (method === 'GET' && p === '/api/settings/llm') {
+        return sendJson(req, res, { providers: readLlmProviders(db).map(publicLlmProvider) });
+      }
+      if (method === 'GET' && p === '/api/settings/llm/presets') {
+        return sendJson(req, res, { presets: LLM_PRESETS });
+      }
+      if (method === 'POST' && p === '/api/settings/llm/models') {
+        const body = await readBody(req);
+        let base = String(body.base_url || '').trim();
+        let key = typeof body.api_key === 'string' && body.api_key.trim() ? body.api_key.trim() : '';
+        let model = String(body.model || '').trim();
+        let api = String(body.api || 'openai-completions');
+        let modelsUrl = String(body.models_url || '').trim();
+        if (body.id) {
+          const found = readLlmProviders(db).find((x) => x.id === body.id);
+          if (found) {
+            base = base || found.base_url;
+            key = key || found.api_key;
+            model = model || found.model;
+            api = found.api || api;
+            modelsUrl = modelsUrl || found.models_url || '';
+          }
+        }
+        if (!base) return sendJson(req, res, { ok: false, error: '缺少 Base URL' }, 400);
+        const url = modelsUrl || (base.replace(/\/$/, '') + '/models');
+        try {
+          const r = await fetch(url, {
+            headers: key ? { Authorization: 'Bearer ' + key } : {},
+            signal: AbortSignal.timeout(10000)
+          });
+          if (!r.ok) return sendJson(req, res, { ok: false, status: r.status, error: 'HTTP ' + r.status });
+          const data = await r.json();
+          const raw = Array.isArray(data.data) ? data.data
+            : Array.isArray(data.models) ? data.models
+              : [];
+          const models = [...new Set(raw.map((m) => String((m && (m.id || m.name || m.model)) || '')).filter(Boolean))].sort();
+          return sendJson(req, res, { ok: true, models });
+        } catch (err) {
+          return sendJson(req, res, { ok: false, error: String((err && err.message) || err) });
+        }
+      }
+      if (method === 'PUT' && p === '/api/settings/llm') {
+        const body = await readBody(req);
+        if (!Array.isArray(body.providers)) {
+          return sendJson(req, res, { error: 'providers 必须是数组' }, 400);
+        }
+        const next = normalizeLlmProviders(body.providers, readLlmProviders(db));
+        metaSet(db, LLM_SETTINGS_KEY, JSON.stringify({ providers: next }));
+        return sendJson(req, res, { providers: next.map(publicLlmProvider) });
+      }
+      if (method === 'POST' && p === '/api/settings/llm/test') {
+        const body = await readBody(req);
+        let base = String(body.base_url || '').trim();
+        let key = typeof body.api_key === 'string' && body.api_key.trim() ? body.api_key.trim() : '';
+        let model = String(body.model || '').trim();
+        let api = String(body.api || 'openai-completions');
+        let chatPath = String(body.chat_path || '').trim();
+        if (body.id) {
+          const found = readLlmProviders(db).find((x) => x.id === body.id);
+          if (found) {
+            base = base || found.base_url;
+            key = key || found.api_key;
+            model = model || found.model;
+            api = found.api || api;
+            chatPath = chatPath || found.chat_path || '';
+          }
+        }
+        if (!base) return sendJson(req, res, { ok: false, error: '缺少 Base URL' }, 400);
+        const root = base.replace(/\/$/, '');
+        const common = { 'Content-Type': 'application/json', 'User-Agent': 'atlas-library/1.0', 'x-opencode-session': 'atlas-' + crypto.randomUUID() };
+        try {
+          let r;
+          if (api === 'anthropic-messages') {
+            r = await fetch(root + (chatPath || '/v1/messages'), {
+              method: 'POST',
+              headers: Object.assign({ 'anthropic-version': '2023-06-01' }, common, key ? { 'x-api-key': key } : {}),
+              body: JSON.stringify({ model: model || 'default', max_tokens: 16, messages: [{ role: 'user', content: 'ping' }] }),
+              signal: AbortSignal.timeout(8000)
+            });
+          } else {
+            r = await fetch(root + (chatPath || '/chat/completions'), {
+              method: 'POST',
+              headers: Object.assign({}, common, key ? { Authorization: 'Bearer ' + key } : {}),
+              body: JSON.stringify({ model: model || 'default', messages: [{ role: 'user', content: 'ping' }], max_tokens: 16, temperature: 0 }),
+              signal: AbortSignal.timeout(8000)
+            });
+          }
+          if (!r.ok) {
+            const detail = (await r.text().catch(() => '')).slice(0, 300);
+            return sendJson(req, res, { ok: false, status: r.status, error: 'HTTP ' + r.status, detail });
+          }
+          return sendJson(req, res, { ok: true, status: r.status });
+        } catch (err) {
+          return sendJson(req, res, { ok: false, error: String((err && err.message) || err) });
+        }
+      }
       // 提示词与正文不在首屏快照里，全文检索走服务端。
       if (method === 'GET' && p === '/api/search') {
         const q = String(url.searchParams.get('q') || '').trim();
         if (q.length < 2) return sendJson(req, res, { ids: [] });
         const like = '%' + q.replace(/[%_]/g, '') + '%';
         const rows = db.prepare(
-          'SELECT id FROM assets WHERE deletedAt IS NULL AND (prompt LIKE ? OR body LIKE ?) LIMIT 2000'
-        ).all(like, like);
+          'SELECT id FROM assets WHERE deletedAt IS NULL AND (prompt LIKE ? OR body LIKE ? OR bodyClean LIKE ?) LIMIT 2000'
+        ).all(like, like, like);
         return sendJson(req, res, { ids: rows.map((r) => r.id) });
       }
       if (method === 'GET' && p === '/api/export') {
@@ -375,7 +546,7 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
         return sendJson(req, res, { path: target });
       }
 
-      const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore))?$/.exec(p);
+      const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore|tidy))?$/.exec(p);
       if (action) {
         const id = action[1];
         const asset = getAsset(db, id);
@@ -391,10 +562,41 @@ export function createApi({ db, root, libraryDir, eagleDir }) {
           }
           if (patch.source !== undefined && !patch.source) patch.source = '来源不明';
           if (patch.title !== undefined) patch.title = String(patch.title).slice(0, 200);
-          if (patch.tags !== undefined) patch.tags = Array.isArray(patch.tags) ? patch.tags.map(String).slice(0, 40) : [];
+          // 评分是 0–5 的整数，0 = 未评分。
+          if (patch.rating !== undefined) {
+            const n = Math.round(Number(patch.rating));
+            patch.rating = Number.isFinite(n) ? Math.max(0, Math.min(5, n)) : 0;
+          }
+          if (patch.tags !== undefined) {
+            // 走池校验：池内/正则命中放行；素材上已有的池外标签保留（导入来源不污染池）；
+            // 真正新增的池外标签写回池文件后放行（人工现场新建，见 docs/tagging-pools.md）。
+            const wanted = Array.isArray(patch.tags) ? patch.tags.map(String) : [];
+            patch.tags = pools.reconcile(asset.collection || '', asset.tags || [], wanted).tags;
+          }
           const updated = writeAsset(db, id, patch, { humanFields: HUMAN_FIELDS });
           touch();
           return sendJson(req, res, publicAsset(updated));
+        }
+
+        if (method === 'POST' && action[2] === 'tidy') {
+          // 正文整理：原文留在 body，整理版写 bodyClean（可重跑，原文不丢）。
+          if (!asset.body) return sendJson(req, res, { error: '这条素材没有正文' }, 400);
+          const provider = pickProvider(readLlmProviders(db));
+          if (!provider) return sendJson(req, res, { error: '还没有可用的 LLM 提供商，请先在设置里配置' }, 400);
+          try {
+            const result = await tidyBody(asset.body, provider);
+            const updated = writeAsset(db, id, { bodyClean: result.bodyClean, updatedAt: localIso() });
+            touch();
+            return sendJson(req, res, {
+              bodyClean: result.bodyClean,
+              chunks: result.chunks,
+              truncated: result.truncated,
+              model: provider.model,
+              asset: publicAsset(updated)
+            });
+          } catch (err) {
+            return sendJson(req, res, { error: '整理失败：' + String((err && err.message) || err) }, 502);
+          }
         }
 
         if (method === 'POST' && action[2] === 'trash') {

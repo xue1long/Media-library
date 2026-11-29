@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { exec } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDb } from './db.mjs';
 import { seedFromPrototype } from './seed.mjs';
@@ -58,12 +59,13 @@ export function startServer({
   root = ROOT,
   libraryDir = process.env.LIB_DIR || path.join(ROOT, 'library'),
   eagleDir = process.env.EAGLE_LIB || 'E:\\学龙.library',
+  poolsDir = process.env.POOLS_DIR || path.join(root, 'pools'),
   seed = true
 } = {}) {
   fs.mkdirSync(libraryDir, { recursive: true });
   const db = openDb(libraryDir);
   const seedResult = seed ? seedFromPrototype(db, root) : { seeded: 0, skipped: true };
-  const api = createApi({ db, root, libraryDir, eagleDir });
+  const api = createApi({ db, root, libraryDir, eagleDir, poolsDir });
 
   const server = http.createServer((req, res) => {
     api(req, res).then((handled) => {
@@ -99,6 +101,8 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve
 if (isMain) {
   startServer().then((app) => {
     console.log('Atlas 素材库已启动：' + app.url);
+    // run.bat 双击启动时开浏览器；监听成功才开，不用猜启动要多久
+    if (process.env.ATLAS_OPEN) exec('start "" "' + app.url + '"');
     if (app.seedResult.seeded) console.log('已灌入样本素材 ' + app.seedResult.seeded + ' 条');
     console.log('库目录：' + app.libraryDir);
     console.log('导入 Eagle 库：POST ' + app.url + '/api/scan （或 npm run scan）');

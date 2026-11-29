@@ -1,0 +1,199 @@
+{
+  "_comment": "AI 生图参考（提示词生图集 / Eagle 导入）的允许标签清单。名称按现有数据生成，轴与父子关系待治理时补。",
+  "name": "AI 生图参考",
+  "patterns": [],
+  "tags": [
+    {
+      "name": "摄影",
+      "sort_order": 10
+    },
+    {
+      "name": "Imge-2",
+      "sort_order": 20
+    },
+    {
+      "name": "社交媒体帖子",
+      "sort_order": 30
+    },
+    {
+      "name": "Nano Banana",
+      "sort_order": 40
+    },
+    {
+      "name": "人像·自拍",
+      "sort_order": 50
+    },
+    {
+      "name": "产品营销",
+      "sort_order": 60
+    },
+    {
+      "name": "角色",
+      "sort_order": 70
+    },
+    {
+      "name": "电影·电影剧照",
+      "sort_order": 80
+    },
+    {
+      "name": "网红·模特",
+      "sort_order": 90
+    },
+    {
+      "name": "插画",
+      "sort_order": 100
+    },
+    {
+      "name": "海报·传单",
+      "sort_order": 110
+    },
+    {
+      "name": "文本·排版",
+      "sort_order": 120
+    },
+    {
+      "name": "个人资料·头像",
+      "sort_order": 130
+    },
+    {
+      "name": "漫画·故事板",
+      "sort_order": 140
+    },
+    {
+      "name": "3D 渲染",
+      "sort_order": 150
+    },
+    {
+      "name": "产品",
+      "sort_order": 160
+    },
+    {
+      "name": "风景·自然",
+      "sort_order": 170
+    },
+    {
+      "name": "极简主义",
+      "sort_order": 180
+    },
+    {
+      "name": "动漫·漫画",
+      "sort_order": 190
+    },
+    {
+      "name": "城市风光·街道",
+      "sort_order": 200
+    },
+    {
+      "name": "游戏素材",
+      "sort_order": 210
+    },
+    {
+      "name": "建筑·室内设计",
+      "sort_order": 220
+    },
+    {
+      "name": "摘要·背景",
+      "sort_order": 230
+    },
+    {
+      "name": "复古·怀旧",
+      "sort_order": 240
+    },
+    {
+      "name": "团体·情侣",
+      "sort_order": 250
+    },
+    {
+      "name": "信息图·教育视觉图",
+      "sort_order": 260
+    },
+    {
+      "name": "动物·生物",
+      "sort_order": 270
+    },
+    {
+      "name": "时尚单品",
+      "sort_order": 280
+    },
+    {
+      "name": "食品·饮料",
+      "sort_order": 290
+    },
+    {
+      "name": "赛博朋克·科幻",
+      "sort_order": 300
+    },
+    {
+      "name": "图表",
+      "sort_order": 310
+    },
+    {
+      "name": "草图·线稿",
+      "sort_order": 320
+    },
+    {
+      "name": "App·网页设计",
+      "sort_order": 330
+    },
+    {
+      "name": "电商主图",
+      "sort_order": 340
+    },
+    {
+      "name": "车辆",
+      "sort_order": 350
+    },
+    {
+      "name": "水彩画",
+      "sort_order": 360
+    },
+    {
+      "name": "漫画·图画小说",
+      "sort_order": 370
+    },
+    {
+      "name": "Q 版·Q 萌风",
+      "sort_order": 380
+    },
+    {
+      "name": "水墨·中国风",
+      "sort_order": 390
+    },
+    {
+      "name": "YouTube 缩略图",
+      "sort_order": 400
+    },
+    {
+      "name": "油画",
+      "sort_order": 410
+    },
+    {
+      "name": "等距",
+      "sort_order": 420
+    },
+    {
+      "name": "像素艺术",
+      "sort_order": 430
+    },
+    {
+      "name": "参考",
+      "sort_order": 440
+    },
+    {
+      "name": "已授权",
+      "sort_order": 450
+    },
+    {
+      "name": "可用",
+      "sort_order": 460
+    },
+    {
+      "name": "场景",
+      "sort_order": 470
+    },
+    {
+      "name": "元素",
+      "sort_order": 480
+    }
+  ]
+}

@@ -415,12 +415,10 @@
         (asset.type === 'video' ? '<dt>时长</dt><dd>' + esc(asset.duration || '—') + '</dd>' : '') +
         ((asset.type === 'doc' || asset.type === 'article') ? '<dt>页数</dt><dd>' + (asset.pages || 1) + ' 页</dd>' : '') +
         '<dt>创建</dt><dd>' + D.fullDate(asset.createdAt) + '</dd>' +
+        (asset.publishedAt ? '<dt>发布</dt><dd>' + D.fullDate(asset.publishedAt) + '</dd>' : '') +
         '<dt>更新</dt><dd>' + D.fullDate(asset.updatedAt) + '</dd>' +
         '<dt>上传者</dt><dd>' + esc(asset.author) + '</dd>' +
-        (asset.credit ? '<dt>署名</dt><dd>' + esc(asset.credit) + '</dd>' : '') +
-        (asset.license ? '<dt>授权</dt><dd>' + esc(asset.license) + '</dd>' : '') +
         '<dt>来源</dt><dd>' + sourceHTML(asset.source) + '</dd>' +
-        '<dt>引用</dt><dd>' + asset.uses + ' 次 · 最近 ' + D.timeAgo(asset.lastUsed || asset.updatedAt) + '</dd>' +
       '</dl></section>';
 
     var colorKey = D.colorOf(asset);
@@ -447,7 +445,8 @@
     html += '<section><div class="sec-title"><span>标签</span><span>' + asset.tags.length + ' 个</span></div>' +
       '<div class="tag-edit" id="tagEdit">' +
         asset.tags.map(function (t) {
-          return '<span class="tag">' + esc(t) + '<button type="button" data-remove-tag="' + esc(t) + '" aria-label="移除标签 ' + esc(t) + '">' + ICON.close + '</button></span>';
+          return '<span class="tag is-editable" role="button" tabindex="0" data-edit-tag="' + esc(t) + '">' + esc(t) +
+            '<button type="button" data-remove-tag="' + esc(t) + '" aria-label="移除标签 ' + esc(t) + '">' + ICON.close + '</button></span>';
         }).join('') +
         '<button class="tag-add" type="button" data-add-tag>+ 标签</button>' +
       '</div></section>';
@@ -541,37 +540,6 @@
     toast(on ? '已收藏' : '已取消收藏', on ? 'star' : '');
   }
 
-  function startTagInput() {
-    var wrap = $('#tagEdit');
-    if (!wrap) return;
-    var add = wrap.querySelector('[data-add-tag]');
-    if (!add) return;
-    var input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'tag-input';
-    input.placeholder = '标签名';
-    input.maxLength = 12;
-    input.setAttribute('aria-label', '新标签名称');
-    add.parentNode.replaceChild(input, add);
-    input.focus();
-    var done = false;
-    function commit() {
-      if (done) return;
-      done = true;
-      var v = input.value.trim();
-      if (v) {
-        if (S.addTag(asset.id, v)) toast('已添加标签「' + v + '」');
-        else toast('标签「' + v + '」已存在', 'error');
-      }
-      renderInspector();
-    }
-    input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); commit(); }
-      else if (e.key === 'Escape') { done = true; renderInspector(); }
-    });
-    input.addEventListener('blur', commit);
-  }
-
   function bindStatic() {
     els.prevBtn.addEventListener('click', function () { go(-1); });
     els.nextBtn.addEventListener('click', function () { go(1); });
@@ -639,7 +607,16 @@
         toast('已移除标签「' + tag + '」');
         return;
       }
-      if (e.target.closest('[data-add-tag]')) { startTagInput(); return; }
+      var et = e.target.closest('[data-edit-tag]');
+      if (et) {
+        var tagName = et.getAttribute('data-edit-tag');
+        window.AtlasTagEdit.open(et, asset, window.AtlasTagEdit.axisOfTag(asset, tagName), renderInspector);
+        return;
+      }
+      if (e.target.closest('[data-add-tag]')) {
+        window.AtlasTagEdit.open(e.target.closest('[data-add-tag]'), asset, null, renderInspector);
+        return;
+      }
       var goBtn = e.target.closest('[data-go]');
       if (goBtn) location.href = 'asset-detail.html?id=' + encodeURIComponent(goBtn.getAttribute('data-go'));
     });

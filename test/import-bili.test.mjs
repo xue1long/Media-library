@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openDb } from '../server/db.mjs';
+import { openDb, writeAsset } from '../server/db.mjs';
 import { importBili, parseCsv } from '../tools/import-bili.mjs';
 
 const PNG = Buffer.from(
@@ -92,6 +92,8 @@ test('产物补正文、本地封面优先、缺的下载、失败留占位', as
   assert.match(bili.body, /读者视角自审/);
   assert.match(bili.title, /带逗号的标题/);
   assert.equal(bili.author, '某UP');
+  assert.equal(bili.publishedAt, '2023-04-28T00:00:00', 'CSV 的上传时间要落到发布时间');
+  assert.equal(bili.createdAt, '2023-04-28T00:00:00');
   assert.equal(bili.source, 'https://www.bilibili.com/video/BV1AAAA');
   assert.ok(tags.includes('B站') && tags.includes('网文写作') && tags.includes('案例拆解'));
 
@@ -115,6 +117,7 @@ test('重复导入幂等；dry-run 不写库', async () => {
   const again = await importBili({ srcRoot, libraryDir, downloader });
   assert.equal(again.imported, 0);
   assert.equal(again.skippedDup, 3);
+  assert.equal(again.publishedBackfill, 0, '已有发布时间的不用补');
 
   const dryLib = path.join(tmp, 'library-dry');
   const dry = await importBili({ srcRoot, libraryDir: dryLib, dryRun: true, downloader });
@@ -132,4 +135,29 @@ test('--no-download 时不在本地目录的封面直接记缺', async () => {
   assert.equal(downloadCalls, before, '关掉下载后不应再联网');
   assert.equal(report.coverLocal, 1);
   assert.equal(report.coverMissing, 2);
+});
+
+test('回填：老记录只补发布时间，其它字段不动', async () => {
+  const lib3 = path.join(tmp, 'library-backfill');
+  await importBili({ srcRoot, libraryDir: lib3, downloader });
+
+  // 模拟「这列是后来才加的」：清掉一条的发布时间。
+  const db = openDb(lib3);
+  const row = db.prepare("SELECT * FROM assets WHERE origin LIKE '%bilibili:BV1AAAA%'").get();
+  writeAsset(db, row.id, { publishedAt: null });
+  const beforeRun = db.prepare('SELECT * FROM assets WHERE id = ?').get(row.id);
+  db.close();
+
+  const again = await importBili({ srcRoot, libraryDir: lib3, noDownload: true, downloader });
+  assert.equal(again.imported, 0);
+  assert.ok(again.publishedBackfill >= 1, '缺发布时间的要补');
+
+  const db2 = openDb(lib3);
+  const after = db2.prepare('SELECT * FROM assets WHERE id = ?').get(row.id);
+  db2.close();
+  assert.equal(after.publishedAt, '2023-04-28T00:00:00');
+  // 只动了这一列：更新时间、标题、正文都没变
+  assert.equal(after.updatedAt, beforeRun.updatedAt);
+  assert.equal(after.title, beforeRun.title);
+  assert.equal(after.body, beforeRun.body);
 });

@@ -7,6 +7,7 @@
 ```bash
 npm install        # 只装 sharp（缩略图生成用）
 npm start          # http://127.0.0.1:7788
+run.bat            # 双击启动：起服务并打开浏览器（已经在跑就直接开）
 npm test           # 后端接口与扫描的 12 个用例
 npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
 node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的提示词生图集（26,458 条）
@@ -15,9 +16,12 @@ node tools/localize-prompts.mjs          # 把生图集图片复制进 library/g
 node tools/localize-prompts.mjs --verify # 只检查复制是否完整
 node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本(921) 与自建素材(56)，图片一并复制进库
 node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写到 reports/
-node tools/import-bili.mjs               # 导入视频转录（CSV 3,412 条全集 + 产物补正文），封面本地优先、缺的下载
+node tools/import-bili.mjs               # 导入视频转录（CSV 3,412 条全集 + 产物补正文），CSV 的上传时间落到「发布时间」；重跑只补这一列
 node tools/import-bili.mjs --dry-run     # 只统计
+node tools/fill-published.mjs --write    # 用平台接口补缺失的「发布时间」（目前只做 B站，只补空、不覆盖）
 node tools/import-bili.mjs --no-download # 完全离线，只挂本地已有封面
+npm run tags:audit                       # 打标池体检：池覆盖率 / 池外标签（只读）
+npm run tags:audit -- --collection "AI 生图参考"
 cp .env.example .env                     # 填 LLM 三项（打标用，见下）
 npm run collect:mj                       # 采集 → 打标 → 导入（一条命令）
 npm run collect:mj -- --pages 1          # 只抓 1 页（冒烟）
@@ -26,15 +30,19 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 
 采集的工作区在 `library/mj-workspace/`（快照 + 图片暂存），导入时用硬链接挂进 `library/gallery/mj/`，同盘不占额外空间。窗口外的旧样本留在库里不动。
 
-打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游）。
+打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游），
+词表来自 `pools/mj.json`（唯一真源，见 `docs/tagging-pools.md`）。
 
-端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`。
+端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`；池目录用 `POOLS_DIR`（默认 `./pools`）。
 
 不能用 `file://` 直接打开页面：数据在服务端。服务没起时页面会显示"本地服务未启动"。
 
 ## 结构
 
-- `server/`：`db.mjs`（唯一的 SQLite 写入口）· `scan.mjs`（Eagle 导入）· `thumbs.mjs`（缩略图派生）· `api.mjs`（REST）· `index.mjs`（静态 + 启动）· `seed.mjs`（样本素材）
+- `server/`：`db.mjs`（唯一的 SQLite 写入口）· `pools.mjs`（打标池加载与写入裁决）· `scan.mjs`（Eagle 导入）· `thumbs.mjs`（缩略图派生）· `tidy.mjs`（正文整理）· `api.mjs`（REST）· `index.mjs`（静态 + 启动）· `seed.mjs`（样本素材）
+- `pools/`：集合 → 打标池（`pools.json` 清单 + 每池一个 JSON）；`docs/tagging-pools.md` 是契约
 - `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
+- `js/settings.js`：设置弹层（左菜单 / 右内容；LLM 提供商，密钥只存本机、接口打码）
+- `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读）
 - `docs/adr/0004-server-backed-library.md`：为什么从浏览器 IndexedDB 改成服务端（取代 ADR 0003）
 - `CONTEXT.md`：词表；`docs/`：素材管理架构与治理方案

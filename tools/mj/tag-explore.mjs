@@ -32,7 +32,9 @@ const argRoot = (() => {
 })();
 const ROOT = argRoot ? path.resolve(argRoot) : path.resolve(HERE, '..');
 const EXPLORE_YAML = path.join(ROOT, 'config', 'explore.yaml');
-const VOCAB_YAML = path.join(HERE, 'explore-tags.yaml');
+// 词表的唯一真源是 pools/mj.json（轴 S 风格 / B 主体 / T 题材），
+// 与 assets.tags 的打标池是同一份文件 —— 不再维护第二份 yaml。
+const VOCAB_POOL = path.join(REPO_ROOT, 'pools', 'mj.json');
 const OUT_JSON = path.join(ROOT, 'config', 'explore-tags.json');
 const TAXONOMY_JS = path.join(HERE, 'sample-taxonomy.js');
 
@@ -54,11 +56,17 @@ function readYaml(file) {
 }
 
 function readVocab() {
-  const v = readYaml(VOCAB_YAML);
+  const pool = JSON.parse(fs.readFileSync(VOCAB_POOL, 'utf8'));
+  const byAxis = (axis) => (Array.isArray(pool.tags) ? pool.tags : [])
+    .filter((t) => t && t.axis === axis)
+    .map((t) => String(t.name).trim())
+    .filter(Boolean);
   return {
-    subjects: Array.isArray(v.subjects) ? v.subjects : [],
-    styles: Array.isArray(v.styles) ? v.styles.map((s) => String(s).trim()).filter(Boolean) : [],
-    topics: Array.isArray(v.topics) ? v.topics.map((t) => String(t).trim()).filter(Boolean) : [],
+    subjects: (Array.isArray(pool.tags) ? pool.tags : [])
+      .filter((t) => t && t.axis === 'B')
+      .map((t) => ({ value: String(t.name).trim(), label: String(t.label || t.name) })),
+    styles: byAxis('S'),
+    topics: byAxis('T'),
   };
 }
 

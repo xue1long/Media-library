@@ -3,6 +3,7 @@
   var T = window.AtlasThumb;
   var S = window.AtlasStore;
   var V = window.AtlasView;
+  var TL = window.AtlasTagLayers;
   var esc = V.esc;
   var parseDate = V.parseDate;
   var toast = V.toast;
@@ -32,24 +33,57 @@
     l: { grid: 310, mason: 344 }
   };
 
-  var STATUS_LABEL = { ready: '已就绪', processing: '转码中', error: '预览失败' };
+  var STATUS_LABEL = { ready: '已就绪', 'index-only': '仅索引', processing: '转码中', error: '预览失败' };
   var VIEW_LABEL = { grid: '卡片视图', auto: '自适应视图', list: '列表视图' };
-  var SORT_LABEL = { updated: '最近更新', created: '最早创建', name: '名称 A–Z', size: '文件大小' };
+  var SORT_LABEL = { updated: '最近更新', created: '最早创建', name: '名称 A–Z', size: '文件大小', rating: '评分从高到低' };
   var SMART_KEY = 'atlas:smart:v1';
+  var COLUMNS_KEY = 'atlas:listColumns';
+
+  // 列表可选列：顺序即展示顺序；名称列固定，不在这里。
+  var LIST_COLUMNS = {
+    type: { label: '类型', cell: function (a) { return typeLabel(a.type); } },
+    collection: { label: '集合', cell: function (a) { return a.collection || '未分类'; } },
+    tags: { label: '标签', cell: function (a) { return a.tags.length ? a.tags.join(' · ') : '—'; } },
+    author: { label: '作者', cell: function (a) { return a.author || '—'; } },
+    uses: { label: '引用', num: true, cell: function (a) { return String(a.uses || 0); } },
+    dims: { label: '尺寸', cell: function (a) { return a.dims || '—'; } },
+    ext: { label: '格式', cell: function (a) { return a.ext || '—'; } },
+    size: { label: '大小', num: true, cell: function (a) { return D.formatBytes(a.bytes); } },
+    created: { label: '创建', num: true, cell: function (a) { return D.timeAgo(a.createdAt); } },
+    updated: { label: '更新', num: true, cell: function (a) { return D.timeAgo(a.updatedAt); } },
+    lastUsed: { label: '最近使用', num: true, cell: function (a) { return a.lastUsed ? D.timeAgo(a.lastUsed) : '—'; } },
+    color: { label: '色系', cell: function (a) { var k = D.colorOf(a); return k ? D.colorLabel(k) : '—'; } },
+    status: { label: '状态', cell: function (a) { return STATUS_LABEL[a.status] || STATUS_LABEL.ready; } }
+  };
+  var LIST_COLUMN_ORDER = ['type', 'collection', 'tags', 'author', 'uses', 'dims', 'ext', 'size', 'created', 'updated', 'lastUsed', 'color', 'status'];
+  var DEFAULT_COLUMNS = ['type', 'collection', 'size', 'updated'];
+
+  function loadColumns() {
+    try {
+      var raw = localStorage.getItem(COLUMNS_KEY);
+      if (!raw) return DEFAULT_COLUMNS.slice();
+      var arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return DEFAULT_COLUMNS.slice();
+      return LIST_COLUMN_ORDER.filter(function (k) { return arr.indexOf(k) !== -1; });
+    } catch (e) { return DEFAULT_COLUMNS.slice(); }
+  }
 
   var state = {
     scope: 'all',
     type: 'all',
     collection: null,
-    tag: null,
+    tags: [],
+    noTag: { A: false, D: false },
+    tagShowExternal: false,
     color: null,
     q: '',
     sort: 'updated',
     view: 'grid',
     density: 'm',
+    columns: DEFAULT_COLUMNS.slice(),
     filters: { fav: false, status: null },
     selected: {},
-    selectMode: false,
+    bodyView: null,
     openId: null,
     pendingFiles: [],
     collectionsExpanded: false,
@@ -63,44 +97,37 @@
   var els = {
     results: $('#results'),
     resultsFoot: $('#resultsFoot'),
-    pageTitle: $('#pageTitle'),
     crumb: $('#crumbCurrent'),
-    assetCount: $('#assetCount'),
-    shotCount: $('#shotCount'),
-    lastUpdated: $('#lastUpdated'),
-    tabs: $$('.tab'),
     search: $('#searchInput'),
     sort: $('#sortSelect'),
     viewGrid: $('#viewGrid'),
     viewAuto: $('#viewAuto'),
     viewList: $('#viewList'),
+    colWrap: $('#colWrap'),
+    colBtn: $('#colBtn'),
+    colPop: $('#colPop'),
+    colList: $('#colList'),
     densityBtns: $$('[data-density]'),
     rail: $('#filterRail'),
     favFilter: $('#favFilter'),
-    activeFilters: $('#activeFilters'),
-    saveSmart: $('#saveSmart'),
-    smartPop: $('#smartPop'),
-    smartName: $('#smartName'),
-    smartSave: $('#smartSave'),
-    smartCancel: $('#smartCancel'),
-    smartList: $('#smartList'),
-    smartEmpty: $('#smartEmpty'),
+    filterToggle: $('#filterToggle'),
+    tagBand: $('#tagBand'),
     sideCollections: $('#sideCollections'),
     manageCollections: $('#manageCollections'),
     collectionModal: $('#collectionModal'),
+    settingsModal: $('#settingsModal'),
     collectionList: $('#collectionList'),
     collectionCreate: $('#collectionCreate'),
     newCollectionName: $('#newCollectionName'),
     collectionClose: $('#collectionClose'),
     cond: {
+      type: { btn: $('#condTypeBtn'), pop: $('#condType') },
       color: { btn: $('#condColorBtn'), pop: $('#condColor') },
-      tag: { btn: $('#condTagBtn'), pop: $('#condTag') },
       collection: { btn: $('#condCollectionBtn'), pop: $('#condCollection') },
       status: { btn: $('#condStatusBtn'), pop: $('#condStatus') }
     },
     selectionBar: $('#selectionBar'),
     selCount: $('#selCount'),
-    selectModeBtn: $('#selectModeBtn'),
     drawer: $('#drawer'),
     drawerClose: $('#drawerClose'),
     drawerBody: $('#drawerBody'),
@@ -111,6 +138,7 @@
     uploadModal: $('#uploadModal'),
     modalScrim: $('#modalScrim'),
     fileList: $('#fileList'),
+    uploadCollection: $('#uploadCollection'),
     startUpload: $('#startUpload'),
     mergeUpload: $('#mergeUpload'),
     agentPanel: $('#agentPanel'),
@@ -149,7 +177,10 @@
     if (s.scope === 'untagged' && a.tags && a.tags.length) return false;
     if (s.scope !== 'trash') {
       if (s.collection && a.collection !== s.collection) return false;
-      if (s.tag && a.tags.indexOf(s.tag) === -1) return false;
+      if ((s.tags && s.tags.length) || (s.noTag && (s.noTag.A || s.noTag.D))) {
+        var pool = s.collection ? poolOf(s.collection) : null;
+        if (!TL.matchesTags(a.tags || [], { tags: s.tags || [], noTag: s.noTag, pool: pool })) return false;
+      }
       if (s.color && D.colorOf(a) !== s.color) return false;
       if (s.filters && s.filters.fav && !favs[a.id]) return false;
       if (s.filters && s.filters.status && a.status !== s.filters.status) return false;
@@ -178,14 +209,14 @@
     var s = {
       scope: state.scope,
       collection: state.collection,
-      tag: state.tag,
+      tags: state.tags,
       color: state.color,
       q: state.q,
       filters: state.filters
     };
     if (patch) {
       if ('collection' in patch) s.collection = patch.collection;
-      if ('tag' in patch) s.tag = patch.tag;
+      if ('tags' in patch) s.tags = patch.tags;
       if ('color' in patch) s.color = patch.color;
       if (patch.filters) s.filters = { fav: 'fav' in patch.filters ? patch.filters.fav : state.filters.fav, status: 'status' in patch.filters ? patch.filters.status : state.filters.status };
     }
@@ -195,13 +226,194 @@
     }).length;
   }
 
+  /* ---------------- 打标池与 facet 计数 ---------------- */
+
+  var poolRegCache = null;
+
+  function poolOf(collection) {
+    var P = S.pools();
+    var file = P.collections[collection] || P.default;
+    return file && P.pools && P.pools[file] ? P.pools[file] : null;
+  }
+
+  function tagInPool(pool, tag) {
+    if (!pool) return false;
+    if (pool.tags.indexOf(tag) !== -1) return true;
+    // 别名：旧名仍算池内，等重打标后再消失。
+    if (pool.aliases && pool.aliases[tag]) return true;
+    if (!poolRegCache || poolRegCache.pool !== pool) {
+      poolRegCache = { pool: pool, res: (pool.patterns || []).map(function (src) { return new RegExp(src); }) };
+    }
+    return poolRegCache.res.some(function (re) { return re.test(tag); });
+  }
+
+  /** 一次遍历出候选计数：每个标签自身的命中数（选中的标签不计入）。 */
+  function tagFacets() {
+    var favs = favMap();
+    var s = {
+      scope: state.scope,
+      collection: state.collection,
+      tags: [],
+      color: state.color,
+      q: state.q,
+      filters: state.filters
+    };
+    var counts = Object.create(null);
+    var total = 0;
+    sourceList().forEach(function (a) {
+      if (state.type !== 'all' && a.type !== state.type) return;
+      if (!matches(a, s, favs)) return;
+      total += 1;
+      (a.tags || []).forEach(function (t) { counts[t] = (counts[t] || 0) + 1; });
+    });
+    return { counts: counts, total: total };
+  }
+
+  /** 某一层的候选计数：忽略本层已选，保证单选的域也能看到其它域的数量。 */
+  function facetFor(axis) {
+    var pool = state.collection ? poolOf(state.collection) : null;
+    var sets = TL.axisSets(pool);
+    var ignore = axis === 'A'
+      ? new Set(Array.from(sets.A).concat(Array.from(sets.A2)))
+      : (sets[axis] || new Set());
+    var s = {
+      scope: state.scope,
+      collection: state.collection,
+      tags: state.tags.filter(function (t) { return !ignore.has(t); }),
+      noTag: { A: state.noTag.A && axis !== 'A', D: state.noTag.D && axis !== 'D' },
+      color: state.color,
+      q: state.q,
+      filters: state.filters
+    };
+    var counts = Object.create(null);
+    var total = 0;
+    var none = 0;
+    var favs = favMap();
+    sourceList().forEach(function (a) {
+      if (state.type !== 'all' && a.type !== state.type) return;
+      if (!matches(a, s, favs)) return;
+      total += 1;
+      var hit = false;
+      (a.tags || []).forEach(function (t) {
+        if (!sets[axis] || !sets[axis].has(t)) return;
+        hit = true;
+        counts[t] = (counts[t] || 0) + 1;
+      });
+      if (!hit) none += 1;
+    });
+    return { counts: counts, total: total, none: none };
+  }
+
+  /** 一组筛选一行：左侧组名栏，右侧选项换行后仍与首项左对齐。 */
+  function rowStart(label) {
+    return '<div class="tag-row">' +
+      '<span class="tag-row-label">' + esc(label) + '</span>' +
+      '<div class="tag-row-items">';
+  }
+  var ROW_END = '</div></div>';
+
+  /** 「池外 N 个」折叠开关（行内首项）。 */
+  function externalButton(n) {
+    return '<button class="tag-external" type="button" data-tag-external aria-expanded="' + (state.tagShowExternal ? 'true' : 'false') + '">' +
+      n + ' 个 ' + (state.tagShowExternal ? '▾' : '▸') + '</button>';
+  }
+
+  function tagRow(tag, label, count, selected, title) {
+    return '<button class="opt tag-opt' + (selected ? ' is-active' : '') + (count ? '' : ' is-zero') + '" type="button"' +
+      ' data-rail="tag" data-value="' + esc(tag) + '" aria-pressed="' + (selected ? 'true' : 'false') + '"' +
+      (title ? ' title="' + esc(title) + '"' : '') + '>' +
+      '<span class="opt-label">' + esc(label) + '</span>' +
+      '<span class="opt-count num">' + count + '</span></button>';
+  }
+
+  /** 「未标主题 / 未标形态」：该轴一个标签都没有。 */
+  function virtualRow(axis, label, count, active) {
+    return '<button class="opt tag-opt' + (active ? ' is-active' : '') + (count ? '' : ' is-zero') + '" type="button"' +
+      ' data-virtual="' + axis + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+      '<span class="opt-label">' + esc(label) + '</span>' +
+      '<span class="opt-count num">' + count + '</span></button>';
+  }
+
+  function clearRow(axis, label, active, count) {
+    return '<button class="opt tag-opt' + (active ? ' is-active' : '') + '" type="button"' +
+      ' data-clear-layer="' + axis + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+      '<span class="opt-label">' + esc(label) + '</span>' +
+      '<span class="opt-count num">' + count + '</span></button>';
+  }
+
+  function toggleTag(tag) {
+    var pool = state.collection ? poolOf(state.collection) : null;
+    var axis = pool ? TL.axisOf(pool, tag) : '';
+    var parent = pool ? TL.parentOf(pool, tag) : '';
+    var selected = state.tags.indexOf(tag) !== -1;
+    if (axis === 'A') {
+      // 内容域单选：选新的域会清掉旧域与所有子主题。
+      state.tags = state.tags.filter(function (t) {
+        return pool ? (TL.axisOf(pool, t) !== 'A' && TL.axisOf(pool, t) !== 'A2') : true;
+      });
+      if (!selected) state.tags.push(tag);
+      state.noTag.A = false;
+    } else if (axis === 'D') {
+      // 内容形态单选：选新形态会清掉旧形态。
+      state.tags = state.tags.filter(function (t) {
+        return pool ? TL.axisOf(pool, t) !== 'D' : true;
+      });
+      if (!selected) state.tags.push(tag);
+      state.noTag.D = false;
+    } else if (axis === 'A2' && parent) {
+      if (selected) {
+        state.tags = state.tags.filter(function (t) { return t !== tag; });
+      } else {
+        state.tags = state.tags.filter(function (t) {
+          return pool ? (TL.axisOf(pool, t) !== 'A' && TL.axisOf(pool, t) !== 'A2') : true;
+        });
+        state.tags.push(parent, tag);
+        state.noTag.A = false;
+      }
+    } else if (selected) {
+      state.tags = state.tags.filter(function (t) { return t !== tag; });
+    } else {
+      state.tags.push(tag);
+    }
+    // 标签筛选与「未打标签」范围互斥（同时命中必为空）。
+    if (state.scope === 'untagged') state.scope = 'all';
+    state.smartId = null;
+  }
+
+  /** 「未标主题 / 未标形态」虚项：该轴上一个标签都没有。 */
+  function toggleNoTag(axis) {
+    state.noTag[axis] = !state.noTag[axis];
+    if (state.noTag[axis] && state.collection) {
+      var pool = poolOf(state.collection);
+      if (pool) {
+        var want = axis === 'A' ? ['A', 'A2'] : [axis];
+        state.tags = state.tags.filter(function (t) { return want.indexOf(TL.axisOf(pool, t)) === -1; });
+      }
+    }
+    if (state.scope === 'untagged') state.scope = 'all';
+    state.smartId = null;
+  }
+
+  function clearLayer(axis) {
+    var pool = state.collection ? poolOf(state.collection) : null;
+    var drop = axis === 'A' ? ['A', 'A2'] : [axis];
+    if (pool) {
+      state.tags = state.tags.filter(function (t) { return drop.indexOf(TL.axisOf(pool, t)) === -1; });
+    }
+    if (axis === 'A') state.noTag.A = false;
+    if (axis === 'D') state.noTag.D = false;
+    state.smartId = null;
+  }
+
   function scopeTitle() {
     if (state.smartId) {
       var f = smartById(state.smartId);
       if (f) return f.name;
     }
     if (state.collection) return state.collection;
-    if (state.tag) return '标签 · ' + state.tag;
+    if (state.tags.length) {
+      return '标签 · ' + state.tags.join(' / ');
+    }
     if (state.color) return '色系 · ' + D.colorLabel(state.color);
     if (state.scope === 'recent') return '最近使用';
     if (state.scope === 'favorite') return '收藏';
@@ -217,6 +429,10 @@
     else if (state.sort === 'created') out.sort(function (a, b) { return parseDate(a.createdAt) - parseDate(b.createdAt); });
     else if (state.sort === 'name') out.sort(function (a, b) { return a.title.localeCompare(b.title, 'zh-Hans-CN'); });
     else if (state.sort === 'size') out.sort(function (a, b) { return b.bytes - a.bytes; });
+    else if (state.sort === 'rating') out.sort(function (a, b) {
+      // 评分高的在前，同分按最近更新；未评分（0）垫底。
+      return (b.rating || 0) - (a.rating || 0) || parseDate(b.updatedAt) - parseDate(a.updatedAt);
+    });
     return out;
   }
 
@@ -226,6 +442,8 @@
     if (a.type === 'article') return a.ext + ' · ' + a.pages + ' 屏';
     return a.dims;
   }
+
+  var TYPE_KEYS = ['all', 'image', 'article', 'doc', 'video'];
 
   function typeLabel(type) { return D.TYPE_META[type].label; }
 
@@ -254,7 +472,8 @@
     var s = {
       scope: q.scope || 'all',
       collection: q.collection || null,
-      tag: q.tag || null,
+      tags: q.tags || (q.tag ? [q.tag] : []),
+      noTag: q.noTag || { A: false, D: false },
       color: q.color || null,
       q: q.q || '',
       filters: q.filters || { fav: false, status: null }
@@ -270,7 +489,8 @@
       scope: state.scope,
       type: state.type,
       collection: state.collection,
-      tag: state.tag,
+      tags: state.tags.slice(),
+      noTag: { A: !!state.noTag.A, D: !!state.noTag.D },
       color: state.color,
       q: state.q,
       sort: state.sort,
@@ -279,14 +499,18 @@
   }
 
   function queryDirty() {
-    return !!(state.type !== 'all' || state.collection || state.tag || state.color || state.q ||
-      state.filters.fav || state.filters.status);
+    return !!(state.type !== 'all' || state.collection || state.tags.length || state.color || state.q ||
+      state.filters.fav || state.filters.status || state.noTag.A || state.noTag.D);
   }
 
   function autoSmartName() {
     var parts = [];
     if (state.collection) parts.push(state.collection);
-    if (state.tag) parts.push('#' + state.tag);
+    if (state.tags.length) {
+      parts.push(state.tags.map(function (t) { return '#' + t; }).join(' / '));
+    }
+    if (state.noTag.A) parts.push('未标主题');
+    if (state.noTag.D) parts.push('未标形态');
     if (state.color) parts.push(D.colorLabel(state.color) + '系');
     if (state.filters.status) parts.push(STATUS_LABEL[state.filters.status]);
     if (state.filters.fav) parts.push('收藏');
@@ -300,7 +524,8 @@
     state.scope = q.scope || 'all';
     state.type = q.type || 'all';
     state.collection = q.collection || null;
-    state.tag = q.tag || null;
+    state.tags = Array.isArray(q.tags) ? q.tags.slice() : (q.tag ? [q.tag] : []);
+    state.noTag = { A: !!(q.noTag && q.noTag.A), D: !!(q.noTag && q.noTag.D) };
     state.color = q.color || null;
     state.q = q.q || '';
     state.sort = q.sort || 'updated';
@@ -312,6 +537,7 @@
   }
 
   function renderSmart() {
+    if (!els.smartList) return;
     var list = loadSmart();
     els.smartList.innerHTML = list.map(function (f) {
       return '<div class="smart-row">' +
@@ -330,22 +556,18 @@
 
   function updateChrome(base) {
     var title = scopeTitle();
-    els.pageTitle.textContent = title;
     els.crumb.textContent = title + (state.type !== 'all' ? ' / ' + typeLabel(state.type) : '');
     document.title = 'Atlas · ' + title;
 
     var favs = favMap();
     var allList = S.assets();
     var counts = { all: allList.length, unfiled: 0, untagged: 0, recent: 0, favorite: 0, trash: S.trash().length };
-    var shots = 0;
     allList.forEach(function (a) {
       if (!a.collection) counts.unfiled++;
       if (!a.tags || !a.tags.length) counts.untagged++;
       if (isRecent(a)) counts.recent++;
       if (favs[a.id]) counts.favorite++;
-      shots += D.frameCount(a);
     });
-    if (els.shotCount) els.shotCount.textContent = shots;
     Object.keys(counts).forEach(function (k) {
       var el = $('[data-count="' + k + '"]');
       if (el) el.textContent = counts[k];
@@ -354,29 +576,12 @@
     renderCollectionNav();
 
     $$('.side-link[data-scope]').forEach(function (btn) {
-      var detached = state.collection || state.tag || state.color || state.smartId;
+      var detached = state.collection || state.tags.length || state.color || state.smartId;
       btn.classList.toggle('is-active', !detached && btn.getAttribute('data-scope') === state.scope);
     });
     $$('[data-collection]').forEach(function (btn) {
       btn.classList.toggle('is-active', btn.getAttribute('data-collection') === state.collection && !state.smartId);
     });
-    $$('[data-tag]').forEach(function (btn) {
-      btn.classList.toggle('is-active', btn.getAttribute('data-tag') === state.tag && !state.smartId);
-    });
-
-    var typeCounts = { all: 0, image: 0, article: 0, doc: 0, video: 0 };
-    base.forEach(function (a) { typeCounts.all++; typeCounts[a.type]++; });
-    els.tabs.forEach(function (tab) {
-      var t = tab.getAttribute('data-type');
-      var num = tab.querySelector('.num');
-      if (num) num.textContent = typeCounts[t];
-      tab.setAttribute('aria-selected', t === state.type ? 'true' : 'false');
-    });
-
-    var latest = base.reduce(function (best, a) {
-      return !best || parseDate(a.updatedAt) > parseDate(best.updatedAt) ? a : best;
-    }, null);
-    els.lastUpdated.textContent = latest ? D.timeAgo(latest.updatedAt) : '—';
   }
 
   function initStorage() {
@@ -390,35 +595,18 @@
 
   /* ---------------- 已选条件 ---------------- */
 
-  function renderActiveFilters() {
-    var chips = [];
-    if (state.collection) chips.push({ label: '集合 · ' + state.collection, clear: 'collection' });
-    if (state.tag) chips.push({ label: '标签 · ' + state.tag, clear: 'tag' });
-    if (state.color) chips.push({ label: '色系 · ' + D.colorLabel(state.color), clear: 'color' });
-    if (state.filters.status) chips.push({ label: '状态 · ' + STATUS_LABEL[state.filters.status], clear: 'status' });
-    if (state.filters.fav) chips.push({ label: '仅收藏', clear: 'fav' });
-    if (state.q) chips.push({ label: '搜索 · ' + state.q, clear: 'q' });
-
-    if (!chips.length) {
-      els.activeFilters.hidden = true;
-      els.activeFilters.innerHTML = '';
-      return;
-    }
-    els.activeFilters.hidden = false;
-    els.activeFilters.innerHTML = chips.map(function (c) {
-      return '<span class="filter-tag">' + esc(c.label) +
-        '<button type="button" data-clear="' + c.clear + '" aria-label="移除筛选 ' + esc(c.label) + '">' + ICON.close + '</button></span>';
-    }).join('') + '<button class="btn btn-ghost btn-sm" type="button" data-clear="all">清除全部</button>';
-  }
-
-  function clearFilters(which) {
-    if (which === 'all' || which === 'collection') state.collection = null;
-    if (which === 'all' || which === 'tag') state.tag = null;
-    if (which === 'all' || which === 'color') state.color = null;
-    if (which === 'all' || which === 'status') state.filters.status = null;
-    if (which === 'all' || which === 'fav') state.filters.fav = false;
-    if (which === 'all' || which === 'q') { state.q = ''; els.search.value = ''; }
-    if (which === 'all') { state.scope = 'all'; state.type = 'all'; }
+  function clearFilters() {
+    state.collection = null;
+    state.tags = [];
+    state.noTag.A = false;
+    state.noTag.D = false;
+    state.color = null;
+    state.filters.status = null;
+    state.filters.fav = false;
+    state.q = '';
+    els.search.value = '';
+    state.scope = 'all';
+    state.type = 'all';
     state.smartId = null;
     render();
   }
@@ -433,20 +621,20 @@
   }
 
   function railValue(kind) {
+    if (kind === 'type') return state.type === 'all' ? null : state.type;
     if (kind === 'color') return state.color;
-    if (kind === 'tag') return state.tag;
     if (kind === 'collection') return state.collection;
     if (kind === 'status') return state.filters.status;
     return null;
   }
 
-  function renderRail() {
-    var labels = { color: '颜色', tag: '标签', collection: '集合', status: '状态' };
-    ['color', 'tag', 'collection', 'status'].forEach(function (kind) {
+  function renderRail(base) {
+    var labels = { type: '类型', color: '颜色', collection: '集合', status: '状态' };
+    ['type', 'color', 'collection', 'status'].forEach(function (kind) {
       var c = els.cond[kind];
       var v = railValue(kind);
       var text = labels[kind];
-      if (v) text += ' · ' + (kind === 'color' ? D.colorLabel(v) : kind === 'status' ? STATUS_LABEL[v] : v);
+      if (v) text += ' · ' + (kind === 'type' ? typeLabel(v) : kind === 'color' ? D.colorLabel(v) : kind === 'status' ? STATUS_LABEL[v] : v);
       c.btn.innerHTML = esc(text);
       c.btn.classList.toggle('is-set', !!v);
       c.btn.setAttribute('aria-expanded', c.pop.hidden ? 'false' : 'true');
@@ -454,7 +642,14 @@
 
     els.favFilter.setAttribute('aria-pressed', state.filters.fav ? 'true' : 'false');
     els.favFilter.classList.toggle('is-set', !!state.filters.fav);
-    els.saveSmart.disabled = !queryDirty();
+
+    // 类型：候选计数按「其它条件过滤后」算，不含类型自身。
+    var typeCounts = { all: 0, image: 0, article: 0, doc: 0, video: 0 };
+    base.forEach(function (a) { typeCounts.all++; typeCounts[a.type]++; });
+    els.cond.type.pop.innerHTML = '<p class="pop-title">类型</p>' +
+      TYPE_KEYS.map(function (k) {
+        return optRow('type', k, D.TYPE_META[k].label, typeCounts[k], state.type === k);
+      }).join('');
 
     // 色系
     els.cond.color.pop.innerHTML = '<p class="pop-title">色系</p><div class="swatch-grid">' +
@@ -466,19 +661,107 @@
       '<button class="swatch swatch-all" type="button" data-rail="color" data-value="" aria-pressed="' + (state.color ? 'false' : 'true') + '">全部</button>' +
       '</div>';
 
-    // 标签（按使用频次取前 14 个）
-    var tagCounts = {};
-    S.assets().forEach(function (a) {
-      (a.tags || []).forEach(function (t) { tagCounts[t] = (tagCounts[t] || 0) + 1; });
-    });
-    var tags = Object.keys(tagCounts).sort(function (p, q) {
-      return tagCounts[q] - tagCounts[p] || p.localeCompare(q, 'zh-Hans-CN');
-    });
-    els.cond.tag.pop.innerHTML = '<p class="pop-title">标签</p>' +
-      optRow('tag', '', '全部标签', countWith({ tag: null }), !state.tag) +
-      tags.slice(0, 14).map(function (t) {
-        return optRow('tag', t, t, countWith({ tag: t }), state.tag === t);
-      }).join('');
+    // 标签：池声明了内容域轴时按三层渲染（平台 / 内容域→子主题 / 内容形态），否则平铺。
+    var facets = tagFacets();
+    var counts = facets.counts;
+    var pool = state.collection ? poolOf(state.collection) : null;
+    var sets = pool ? TL.axisSets(pool) : null;
+    var layered = !!(pool && sets && sets.A.size);
+    var rowSel = function (t) { return state.tags.indexOf(t) !== -1; };
+    var allChip = tagRow('', '全部标签', facets.total, !state.tags.length && !state.noTag.A && !state.noTag.D);
+    var tagHtml = '';
+    if (layered) {
+      tagHtml = rowStart('标签') + allChip + ROW_END;
+      var domain = null;
+      state.tags.forEach(function (t) { if (sets.A.has(t)) domain = t; });
+      var domF = facetFor('A');
+      var subF = facetFor('A2');
+      var shapeF = facetFor('D');
+      var platF = facetFor('P');
+      if (sets.P.size) {
+        tagHtml += rowStart('平台') + Array.from(sets.P).map(function (t) {
+          return tagRow(t, t, platF.counts[t] || 0, rowSel(t));
+        }).join('') + ROW_END;
+      }
+      tagHtml += rowStart('内容') +
+        clearRow('A', '全部主题', !domain && !state.noTag.A, domF.total) +
+        Array.from(sets.A).map(function (t) {
+          return tagRow(t, t, domF.counts[t] || 0, domain === t);
+        }).join('') +
+        virtualRow('A', '未标主题', domF.none, state.noTag.A) + ROW_END;
+      if (domain) {
+        var kids = Array.from(sets.A2).filter(function (t) { return TL.parentOf(pool, t) === domain; });
+        if (kids.length) {
+          tagHtml += rowStart('主题') +
+            kids.map(function (t) {
+              // 组名已限定在这个域内，前缀（网文·…）只在悬停时给出全名。
+              var dot = t.indexOf('·');
+              var short = dot > 0 && dot < t.length - 1 ? t.slice(dot + 1) : t;
+              return tagRow(t, short, subF.counts[t] || 0, rowSel(t), short !== t ? t : '');
+            }).join('') + ROW_END;
+        }
+      }
+      tagHtml += rowStart('形态') +
+        Array.from(sets.D).map(function (t) {
+          return tagRow(t, t, shapeF.counts[t] || 0, rowSel(t));
+        }).join('') +
+        virtualRow('D', '未标形态', shapeF.none, state.noTag.D) + ROW_END;
+      var externalLayered = [];
+      Object.keys(counts).forEach(function (t) {
+        if (tagInPool(pool, t)) return;
+        externalLayered.push(t);
+      });
+      if (externalLayered.length) {
+        tagHtml += rowStart('池外') +
+          externalButton(externalLayered.length) +
+          (state.tagShowExternal ? externalLayered.map(function (t) { return tagRow(t, t, counts[t] || 0, rowSel(t)); }).join('') : '') +
+          ROW_END;
+      }
+    } else if (pool) {
+      var poolTags = pool.tags;
+      var external = [];
+      Object.keys(counts).forEach(function (t) {
+        if (tagInPool(pool, t)) return;
+        external.push(t);
+      });
+      external.sort(function (p, r) { return (counts[r] || 0) - (counts[p] || 0); });
+      var axisLabel = { S: '风格', B: '主体', T: '题材' };
+      var groups = {};
+      var grouped = false;
+      poolTags.forEach(function (t) {
+        var axis = pool.axes && pool.axes[t];
+        var key = axis ? (axisLabel[axis] || axis) : '当前集合池';
+        if (axis) grouped = true;
+        (groups[key] = groups[key] || []).push(t);
+      });
+      var showCount = function (t) { return rowSel(t) ? facets.total : (counts[t] || 0); };
+      if (grouped) {
+        tagHtml = rowStart('标签') + allChip + ROW_END;
+        Object.keys(groups).forEach(function (key) {
+          tagHtml += rowStart(key) +
+            groups[key].map(function (t) { return tagRow(t, t, showCount(t), rowSel(t)); }).join('') + ROW_END;
+        });
+      } else {
+        tagHtml = rowStart('标签') + allChip + poolTags.map(function (t) {
+          return tagRow(t, t, showCount(t), rowSel(t));
+        }).join('') + ROW_END;
+      }
+      if (external.length) {
+        tagHtml += rowStart('池外') +
+          externalButton(external.length) +
+          (state.tagShowExternal ? external.map(function (t) { return tagRow(t, t, showCount(t), rowSel(t)); }).join('') : '') +
+          ROW_END;
+      }
+    } else {
+      var hot = Object.keys(counts).sort(function (p, r) { return counts[r] - counts[p]; }).slice(0, 14);
+      state.tags.forEach(function (t) { if (hot.indexOf(t) === -1) hot.unshift(t); });
+      tagHtml = rowStart('标签') + allChip + ROW_END +
+        rowStart('热门') + hot.map(function (t) {
+          var c = rowSel(t) ? facets.total : (counts[t] || 0);
+          return tagRow(t, t, c, rowSel(t));
+        }).join('') + ROW_END;
+    }
+    els.tagBand.innerHTML = tagHtml;
 
     // 集合
     els.cond.collection.pop.innerHTML = '<p class="pop-title">集合</p>' +
@@ -490,9 +773,9 @@
     // 状态
     els.cond.status.pop.innerHTML = '<p class="pop-title">状态</p>' +
       optRow('status', '', '全部状态', countWith({ filters: { status: null } }), !state.filters.status) +
-      ['ready', 'processing', 'error'].map(function (k) {
+      ['ready', 'index-only', 'processing', 'error'].map(function (k) {
         return optRow('status', k, STATUS_LABEL[k], countWith({ filters: { status: k } }), state.filters.status === k,
-          k === 'ready' ? 'dot-ok' : k === 'processing' ? 'dot-warn' : 'dot-danger');
+          k === 'ready' ? 'dot-ok' : k === 'index-only' || k === 'processing' ? 'dot-warn' : 'dot-danger');
       }).join('');
   }
 
@@ -501,7 +784,7 @@
       els.cond[k].pop.hidden = true;
       els.cond[k].btn.setAttribute('aria-expanded', 'false');
     });
-    els.smartPop.hidden = true;
+    els.colPop.hidden = true;    els.colBtn.setAttribute('aria-expanded', 'false');
   }
 
   function toggleCond(kind) {
@@ -519,6 +802,19 @@
     return '<button class="fav ' + (cls || '') + '" type="button" data-fav="' + asset.id + '" aria-pressed="' + on + '" aria-label="' + (on ? '取消收藏' : '收藏') + ' ' + esc(asset.title) + '">' + ICON.star + '</button>';
   }
 
+  /** 五颗星：点第 N 颗 = N 分，再点同一颗清零；0 分在卡片上只在 hover 时出现。 */
+  function starRow(asset, cls) {
+    var n = Number(asset.rating) || 0;
+    var stars = '';
+    for (var i = 1; i <= 5; i++) {
+      stars += '<button class="star' + (i <= n ? ' is-lit' : '') + '" type="button"' +
+        ' data-rate="' + i + '" data-rate-id="' + asset.id + '"' +
+        ' aria-label="给「' + esc(asset.title) + '」评 ' + i + ' 星"' +
+        ' aria-pressed="' + (i === n ? 'true' : 'false') + '">' + ICON.star + '</button>';
+    }
+    return '<span class="stars' + (n ? ' has-rating' : '') + (cls ? ' ' + cls : '') + '" role="group" aria-label="评分（当前 ' + n + ' 星）">' + stars + '</span>';
+  }
+
   function checkButton(asset) {
     var on = !!state.selected[asset.id];
     return '<button class="check" type="button" role="checkbox" aria-checked="' + on + '" data-check="' + asset.id + '" aria-label="选择 ' + esc(asset.title) + '">' + ICON.check + '</button>';
@@ -534,8 +830,13 @@
         '<div class="card-body">' +
           '<h3 class="card-title">' + esc(a.title) + '</h3>' +
           '<div class="card-meta"><span>' + esc(typeMeta(a)) + '</span><span class="sep">·</span><span>' + esc(a.collection || '未分类') + '</span></div>' +
-          '<div class="card-tags">' + a.tags.slice(0, 3).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
-          '<div class="card-foot"><span class="when">' + D.timeAgo(a.updatedAt) + ' · ' + a.uses + ' 次引用</span>' + favButton(a) + '</div>' +
+          '<div class="card-tags">' +
+          (a.status === 'index-only' ? '<span class="tag tag-index-only" title="只有索引，没有正文">仅索引</span>' : '') +
+          a.tags.slice(0, 3).map(function (t) {
+            return '<button class="tag tag-filter" type="button" data-filter-tag="' + esc(t) + '" title="按「' + esc(t) + '」筛选">' + esc(t) + '</button>';
+          }).join('') + '</div>' +
+          '<div class="card-foot"><span class="when">' + D.timeAgo(a.updatedAt) + ' · ' + a.uses + ' 次引用</span>' +
+          '<span class="card-actions">' + starRow(a) + favButton(a) + '</span></div>' +
         '</div>' +
       '</article>';
     });
@@ -564,7 +865,9 @@
       '<div class="mason-thumb" style="aspect-ratio: ' + ratioOf(a) + '">' + T.media(a) + '</div>' +
       '<div class="mason-cap">' +
         '<span class="name">' + esc(a.title) + '</span>' +
-        '<div class="mason-meta"><span class="dims">' + esc(typeMeta(a)) + '</span>' + favButton(a) + '</div>' +
+        '<div class="mason-meta"><span class="dims">' + esc(typeMeta(a)) + '</span>' +
+        (a.status === 'index-only' ? '<span class="tag tag-index-only" title="只有索引，没有正文">仅索引</span>' : '') +
+        starRow(a) + favButton(a) + '</div>' +
       '</div>' +
       '<button class="mason-open" type="button" data-open="' + a.id + '" aria-label="查看 ' + esc(a.title) + ' 的详情"></button>' +
       checkButton(a) +
@@ -585,28 +888,38 @@
     return html + '</div>';
   }
 
+  function colHead(key) {
+    return '<span role="columnheader" class="col-' + key + '">' + LIST_COLUMNS[key].label + '</span>';
+  }
+
+  function colCell(asset, key) {
+    var def = LIST_COLUMNS[key];
+    return '<span class="list-cell col-' + key + (def.num ? ' num' : '') + '">' + esc(def.cell(asset)) + '</span>';
+  }
+
   function renderList(list) {
+    var cols = state.columns;
     var html = '<div class="asset-list" role="table" aria-label="素材列表">' +
       '<div class="list-head" role="row">' +
-        '<span></span><span></span><span role="columnheader">名称</span>' +
-        '<span role="columnheader" class="col-type">类型</span>' +
-        '<span role="columnheader" class="col-collection">集合</span>' +
-        '<span role="columnheader" class="col-size">大小</span>' +
-        '<span role="columnheader" class="col-updated">更新</span>' +
-        '<span></span>' +
+        '<span class="list-check"></span><span class="list-media"></span>' +
+        '<span role="columnheader" class="list-title-col">名称</span>' +
+        cols.map(colHead).join('') +
+        '<span class="list-fav"></span>' +
       '</div>';
     list.forEach(function (a) {
       var sel = state.selected[a.id] ? ' is-selected' : '';
+      // 标签 / 作者单独成列后，名称副行不再重复它们。
+      var bits = [];
+      if (cols.indexOf('tags') === -1 && a.tags.length) bits.push(a.tags.join(' · '));
+      if (cols.indexOf('author') === -1 && a.author) bits.push(a.author);
+      if (D.frameCount(a) > 1) bits.push(D.frameCount(a) + ' 张');
       html += '<div class="list-row' + sel + '" data-id="' + a.id + '" role="row">' +
         '<button class="row-open" type="button" data-open="' + a.id + '" aria-label="查看 ' + esc(a.title) + ' 的详情"></button>' +
-        checkButton(a) +
+        '<span class="list-check">' + checkButton(a) + '</span>' +
         T.media(a) +
-        '<div class="list-name"><strong>' + esc(a.title) + '</strong><span>' + esc(a.tags.join(' · ')) + ' · ' + esc(a.author) +
-          (D.frameCount(a) > 1 ? ' · ' + D.frameCount(a) + ' 张' : '') + '</span></div>' +
-        '<span class="list-cell col-type">' + typeLabel(a.type) + '</span>' +
-        '<span class="list-cell col-collection">' + esc(a.collection || '未分类') + '</span>' +
-        '<span class="list-cell num col-size">' + D.formatBytes(a.bytes) + '</span>' +
-        '<span class="list-cell num col-updated">' + D.timeAgo(a.updatedAt) + '</span>' +
+        '<div class="list-name list-title-col"><strong>' + esc(a.title) + '</strong>' +
+          (bits.length ? '<span>' + esc(bits.join(' · ')) + '</span>' : '') + '</div>' +
+        cols.map(function (k) { return colCell(a, k); }).join('') +
         favButton(a) +
       '</div>';
     });
@@ -618,7 +931,7 @@
     if (state.scope === 'trash') {
       return '<div class="empty"><span class="glyph">' + ICON.trash + '</span><h3>回收站是空的</h3><p>移入回收站的素材会保留在这里，可以随时恢复到素材库。</p><button class="btn btn-secondary btn-sm" type="button" data-clear="all">返回全部素材</button></div>';
     }
-    if (state.scope === 'untagged' && !state.tag && !state.color && !state.q) {
+    if (state.scope === 'untagged' && !state.tags.length && !state.color && !state.q) {
       return '<div class="empty"><span class="glyph">' + ICON.empty + '</span><h3>没有未打标签的素材</h3><p>新上传的素材默认没有标签，补完标签后会自动离开这里。</p><button class="btn btn-secondary btn-sm" type="button" data-clear="all">返回全部素材</button></div>';
     }
     if (state.scope === 'unfiled' && !state.collection && !state.q) {
@@ -641,9 +954,7 @@
     var ids = Object.keys(state.selected).filter(function (id) { return state.selected[id]; });
     els.selectionBar.hidden = ids.length === 0;
     els.selCount.textContent = ids.length;
-    els.results.classList.toggle('select-mode', state.selectMode || ids.length > 0);
-    els.selectModeBtn.setAttribute('aria-pressed', state.selectMode ? 'true' : 'false');
-    els.selectModeBtn.textContent = state.selectMode ? '退出选择' : '批量选择';
+    els.results.classList.toggle('select-mode', ids.length > 0);
     var removeBtn = $('#selRemove');
     if (removeBtn) removeBtn.textContent = state.scope === 'trash' ? '彻底删除' : '移入回收站';
   }
@@ -651,15 +962,14 @@
   function render() {
     var base = baseList();
     updateChrome(base);
-    renderActiveFilters();
     initStorage();
 
     var list = sortList(base.filter(function (a) { return state.type === 'all' || a.type === state.type; }));
     // 一次最多渲染 PAGE 张卡片：两万多条一次性插进 DOM 会直接把页面卡死。
-    var sig = [state.scope, state.type, state.collection, state.tag, state.color, state.q, state.sort, state.smartId, state.view].join('|');
+    var sig = [state.scope, state.type, state.collection, state.tags.join(','),
+      state.noTag.A ? 'nA' : '', state.noTag.D ? 'nD' : '', state.color, state.q, state.sort, state.smartId, state.view].join('|');
     if (sig !== state.limitSig) { state.limitSig = sig; state.limit = PAGE; }
     var shown = list.slice(0, state.limit);
-    els.assetCount.textContent = list.length;
     els.results.setAttribute('data-density', state.density);
     els.results.setAttribute('data-view', state.view);
     els.rail.hidden = state.scope === 'trash';
@@ -667,6 +977,8 @@
     els.viewGrid.setAttribute('aria-pressed', state.view === 'grid' ? 'true' : 'false');
     els.viewAuto.setAttribute('aria-pressed', state.view === 'auto' ? 'true' : 'false');
     els.viewList.setAttribute('aria-pressed', state.view === 'list' ? 'true' : 'false');
+    els.colWrap.hidden = state.view !== 'list';
+    if (state.view !== 'list') { els.colPop.hidden = true; els.colBtn.setAttribute('aria-expanded', 'false'); }
     els.sort.value = state.sort;
     els.densityBtns.forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-density') === state.density ? 'true' : 'false');
@@ -690,7 +1002,7 @@
       : '<span>当前范围没有素材</span><span></span>';
 
     renderSelection();
-    renderRail();
+    renderRail(base);
     renderSmart();
     els.agentCtx.textContent = scopeTitle() + ' · ' + list.length + ' 项';
     els.live.textContent = '已显示 ' + list.length + ' 项素材';
@@ -711,6 +1023,63 @@
 
   function selectedIds() {
     return Object.keys(state.selected).filter(function (id) { return state.selected[id]; });
+  }
+
+  function rateAsset(btn) {
+    var id = btn.getAttribute('data-rate-id');
+    var a = findAsset(id);
+    if (!a) return;
+    var n = Number(btn.getAttribute('data-rate')) || 0;
+    // 点当前那一颗 = 清零（0 分 = 未评分）
+    S.setRating(a.id, (Number(a.rating) || 0) === n ? 0 : n);
+    render();
+    if (state.openId === a.id) renderDrawer(a.id);
+  }
+
+  function starPreview(e) {
+    var star = e.target.closest('[data-rate]');
+    if (!star || !star.parentNode) return;
+    var n = Number(star.getAttribute('data-rate')) || 0;
+    Array.prototype.forEach.call(star.parentNode.children, function (s, i) {
+      s.classList.toggle('is-lit', i < n);
+    });
+  }
+
+  function starPreviewEnd(e) {
+    var group = e.target.closest('.stars');
+    if (!group) return;
+    if (e.relatedTarget && group.contains(e.relatedTarget)) return;
+    var btn = group.querySelector('[data-rate-id]');
+    var a = btn && findAsset(btn.getAttribute('data-rate-id'));
+    var n = a ? Number(a.rating) || 0 : 0;
+    Array.prototype.forEach.call(group.children, function (s, i) {
+      s.classList.toggle('is-lit', i < n);
+    });
+  }
+
+  function starKeys(e) {
+    var star = e.target.closest('[data-rate]');
+    if (!star) return;
+    var a = findAsset(star.getAttribute('data-rate-id'));
+    if (!a) return;
+    var cur = Number(a.rating) || 0;
+    if (e.key === '0') {
+      e.preventDefault();
+      S.setRating(a.id, 0);
+      render();
+      if (state.openId === a.id) renderDrawer(a.id);
+      return;
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    var next = Math.max(0, Math.min(5, cur + (e.key === 'ArrowRight' ? 1 : -1)));
+    S.setRating(a.id, next);
+    render();
+    if (state.openId === a.id) {
+      renderDrawer(a.id);
+      var again = document.querySelector('#drawerBody [data-rate="' + Math.max(1, next) + '"]');
+      if (again) again.focus();
+    }
   }
 
   function toggleFavorite(id, silent) {
@@ -863,12 +1232,12 @@
         (D.frameCount(a) > 1 ? '<dt>张数</dt><dd>' + D.frameCount(a) + ' 张</dd>' : '') +
         (a.type === 'video' ? '<dt>时长</dt><dd>' + esc(a.duration || '—') + '</dd>' : '') +
         ((a.type === 'doc' || a.type === 'article') ? '<dt>页数</dt><dd>' + a.pages + ' 页</dd>' : '') +
+        '<dt>创建</dt><dd>' + D.fullDate(a.createdAt) + '</dd>' +
+        (a.publishedAt ? '<dt>发布</dt><dd>' + D.fullDate(a.publishedAt) + '</dd>' : '') +
+        '<dt>评分</dt><dd>' + starRow(a, 'drawer-stars') + '</dd>' +
         '<dt>更新</dt><dd>' + D.fullDate(a.updatedAt) + '</dd>' +
         '<dt>上传者</dt><dd>' + esc(a.author) + '</dd>' +
-        (a.credit ? '<dt>署名</dt><dd>' + esc(a.credit) + '</dd>' : '') +
-        (a.license ? '<dt>授权</dt><dd>' + esc(a.license) + '</dd>' : '') +
         '<dt>来源</dt><dd class="editable" data-edit="source" role="button" tabindex="0" aria-label="修改来源">' + sourceHTML(a.source) + '</dd>' +
-        '<dt>引用</dt><dd>' + a.uses + ' 次 · 最近 ' + D.timeAgo(a.lastUsed || a.updatedAt) + '</dd>' +
       '</dl></section>';
 
     html += '<section><div class="sec-title"><span>描述</span><span class="editable-hint">点击编辑</span></div>' +
@@ -880,15 +1249,28 @@
         '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
     }
 
-    if (a.body) {
-      html += '<section><div class="sec-title"><span>正文</span>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button></div>' +
-        '<pre class="prompt-block body-block">' + esc(a.body) + '</pre></section>';
-    }
+    // 正文：有整理版时默认显示整理版，可切回原文（原文才是可编辑的字段）。
+    var hasClean = !!a.bodyClean;
+    var showClean = hasClean && state.bodyView !== 'raw';
+    var shownBody = showClean ? a.bodyClean : (a.body || '');
+    html += '<section><div class="sec-title"><span>正文' + (showClean ? ' · 整理版' : '') + '</span>' +
+      '<span class="sec-actions">' +
+        (hasClean ? '<button class="btn btn-ghost btn-sm" type="button" data-action="toggle-body-view">' + (showClean ? '看原文' : '看整理版') + '</button>' : '') +
+        (shownBody ? '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button>' : '') +
+        (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="tidy-body">' + (hasClean ? '重新整理' : 'LLM 整理') + '</button>' : '') +
+      '</span></div>' +
+      (showClean
+        ? '<pre class="prompt-block body-block">' + esc(a.bodyClean) + '</pre>'
+        : (a.body
+          ? '<pre class="prompt-block body-block editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' + esc(a.body) + '</pre>'
+          : '<p class="note editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' +
+            '<span class="is-empty">粘贴转录或正文，便于全文检索</span></p>')) +
+      '</section>';
 
     html += '<section><div class="sec-title"><span>标签</span><span>' + a.tags.length + ' 个</span></div><div class="tag-edit" id="tagEdit">' +
       a.tags.map(function (t) {
-        return '<span class="tag">' + esc(t) + '<button type="button" data-remove-tag="' + esc(t) + '" aria-label="移除标签 ' + esc(t) + '">' + ICON.close + '</button></span>';
+        return '<span class="tag is-editable" role="button" tabindex="0" data-edit-tag="' + esc(t) + '">' + esc(t) +
+          '<button type="button" data-remove-tag="' + esc(t) + '" aria-label="移除标签 ' + esc(t) + '">' + ICON.close + '</button></span>';
       }).join('') +
       '<button class="tag-add" type="button" data-add-tag>+ 标签</button>' +
       '</div></section>';
@@ -907,6 +1289,11 @@
     html += '<a class="btn btn-secondary btn-sm" href="asset-detail.html?id=' + encodeURIComponent(a.id) + '">打开完整详情页</a>';
     html += '</div>';
     return html;
+  }
+
+  /** 正文区当前显示的那一版（整理版优先，除非切到了原文）。 */
+  function shownBodyOf(a) {
+    return a.bodyClean && state.bodyView !== 'raw' ? a.bodyClean : (a.body || '');
   }
 
   function renderDrawer(id) {
@@ -992,6 +1379,7 @@
     if (!els.drawer.classList.contains('is-open')) lastFocus = document.activeElement;
     drawerAnchor = anchor || document.querySelector('[data-id="' + id + '"]');
     state.frame = 0;
+    state.bodyView = null;
     renderDrawer(id);
     // 提示词与正文不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
     if (!('prompt' in a) || !('body' in a)) {
@@ -1020,12 +1408,13 @@
     if (!a || node.querySelector('input, textarea, select')) return;
     if (field === 'collection') return startCollectionPick(node, a);
 
-    var multiline = field === 'desc';
+    var multiline = field === 'desc' || field === 'body';
     var input = document.createElement(multiline ? 'textarea' : 'input');
     input.className = 'inline-edit';
     input.value = a[field] || '';
-    input.setAttribute('aria-label', field === 'title' ? '素材标题' : field === 'desc' ? '素材描述' : '素材来源');
+    input.setAttribute('aria-label', field === 'title' ? '素材标题' : field === 'desc' ? '素材描述' : field === 'body' ? '素材正文' : '素材来源');
     if (field === 'source') input.placeholder = '来源链接或说明，留空表示无来源';
+    if (field === 'body') input.placeholder = '粘贴转录或正文';
     node.innerHTML = '';
     node.appendChild(input);
     input.focus();
@@ -1040,10 +1429,15 @@
         var patch = {};
         if (field === 'title') patch.title = raw || a.title;
         else if (field === 'desc') patch.desc = raw;
+        else if (field === 'body') {
+          patch.body = raw;
+          // 补上正文就等于补上了解读：状态从「仅索引」升回「已就绪」。
+          if (raw && a.status === 'index-only') patch.status = 'ready';
+        }
         else patch.source = raw || null;
         if (S.update(a.id, patch)) {
           toast(field === 'source' && !raw ? '已清空来源' : '已保存');
-          if (field === 'title' || field === 'desc') render();
+          if (field === 'title' || field === 'desc' || field === 'body') render();
         }
       }
       if (state.openId) renderDrawer(a.id);
@@ -1080,15 +1474,6 @@
     select.addEventListener('keydown', function (e) { if (e.key === 'Escape') { done = true; renderDrawer(a.id); } });
   }
 
-  function addTag(id, value) {
-    var tag = String(value || '').trim();
-    if (!tag) return;
-    var added = S.addTag(id, tag);
-    renderDrawer(id);
-    render();
-    toast(added ? '已添加标签「' + tag + '」' : '标签「' + tag + '」已存在');
-  }
-
   function removeTag(id, tag) {
     if (!S.removeTag(id, tag)) return;
     renderDrawer(id);
@@ -1096,35 +1481,7 @@
     toast('已移除标签「' + tag + '」');
   }
 
-  function showTagInput() {
-    var wrap = $('#tagEdit');
-    if (!wrap || $('#tagInput')) return;
-    var add = wrap.querySelector('[data-add-tag]');
-    if (add) add.remove();
-    var input = document.createElement('input');
-    input.id = 'tagInput';
-    input.className = 'tag-input';
-    input.setAttribute('aria-label', '新标签名称');
-    input.placeholder = '标签名';
-    input.maxLength = 12;
-    wrap.appendChild(input);
-    input.focus();
-    var done = false;
-    function commit() {
-      if (done) return;
-      done = true;
-      var v = input.value;
-      if (v.trim()) addTag(state.openId, v);
-      else renderDrawer(state.openId);
-    }
-    input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
-      if (e.key === 'Escape') { e.stopPropagation(); done = true; renderDrawer(state.openId); }
-    });
-    input.addEventListener('blur', commit);
-  }
-
-  /* ---------------- 集合管理（新建 / 重命名 / 排序 / 删除） ---------------- */
+  /* ---------------- 集合管理（新建 / 重命名 / 排序 / 删除） ---------------- */  /* ---------------- 集合管理（新建 / 重命名 / 排序 / 删除） ---------------- */
 
   function renderCollectionNav() {
     var box = els.sideCollections;
@@ -1197,6 +1554,10 @@
   function openUpload() {
     lastFocus = document.activeElement;
     renderPendingFiles();
+    // 默认落到当前浏览的集合，没选集合时是「未分类」。
+    els.uploadCollection.innerHTML = '<option value="">未分类</option>' +
+      D.COLLECTIONS.map(function (c) { return '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>'; }).join('');
+    els.uploadCollection.value = state.collection || '';
     els.uploadModal.inert = false;
     els.uploadModal.classList.add('is-open');
     els.uploadModal.setAttribute('aria-hidden', 'false');
@@ -1240,7 +1601,7 @@
     els.startUpload.disabled = true;
     var files = state.pendingFiles.slice();
     var rows = $$('.file-row', els.fileList);
-    var collection = state.collection || '';
+    var collection = els.uploadCollection.value || '';
     var created = 0;
     var failed = 0;
 
@@ -1265,7 +1626,7 @@
       state.type = 'all';
       state.scope = 'all';
       state.collection = null;
-      state.tag = null;
+      state.tags = [];
       state.color = null;
       state.q = '';
       state.smartId = null;
@@ -1371,6 +1732,12 @@
     render();
   }
 
+  function setColumns(cols) {
+    state.columns = LIST_COLUMN_ORDER.filter(function (k) { return cols.indexOf(k) !== -1; });
+    try { localStorage.setItem(COLUMNS_KEY, JSON.stringify(state.columns)); } catch (e) {}
+    render();
+  }
+
   function closeSidebar() {
     els.sidebar.classList.remove('is-open');
     els.sidebarScrim.classList.remove('is-open');
@@ -1381,37 +1748,31 @@
 
   function bind() {
     els.results.addEventListener('click', function (e) {
+      var tagBtn = e.target.closest('[data-filter-tag]');
+      if (tagBtn) {
+        // 点卡片标签 = 追加/取消该标签，不动当前集合（标签是"是什么"，集合是"在哪"）。
+        e.stopPropagation();
+        toggleTag(tagBtn.getAttribute('data-filter-tag'));
+        render();
+        return;
+      }
       var check = e.target.closest('[data-check]');
       if (check) { toggleSelect(check.getAttribute('data-check')); return; }
+      var rate = e.target.closest('[data-rate]');
+      if (rate) { rateAsset(rate); return; }
       var fav = e.target.closest('[data-fav]');
       if (fav) { toggleFavorite(fav.getAttribute('data-fav')); return; }
       var open = e.target.closest('[data-open]');
       if (open) { openDrawer(open.getAttribute('data-open'), open.closest('[data-id]') || open); return; }
       var clear = e.target.closest('[data-clear]');
-      if (clear) { clearFilters(clear.getAttribute('data-clear')); return; }
-    });
-
-    els.tabs.forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        state.type = tab.getAttribute('data-type');
-        state.smartId = null;
-        render();
-      });
-      tab.addEventListener('keydown', function (e) {
-        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-        e.preventDefault();
-        var i = els.tabs.indexOf(tab);
-        var next = els.tabs[(i + (e.key === 'ArrowRight' ? 1 : els.tabs.length - 1)) % els.tabs.length];
-        next.focus();
-        next.click();
-      });
+      if (clear) { clearFilters(); return; }
     });
 
     $$('.side-link[data-scope]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.scope = btn.getAttribute('data-scope');
         state.collection = null;
-        state.tag = null;
+        state.tags = [];
         state.color = null;
         state.smartId = null;
         closeSidebar();
@@ -1430,22 +1791,10 @@
       var c = btn.getAttribute('data-collection');
       state.collection = state.collection === c ? null : c;
       state.scope = 'all';
-      state.tag = null;
+      state.tags = [];
       state.smartId = null;
       closeSidebar();
       render();
-    });
-
-    $$('[data-tag]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var t = btn.getAttribute('data-tag');
-        state.tag = state.tag === t ? null : t;
-        state.scope = 'all';
-        state.collection = null;
-        state.smartId = null;
-        closeSidebar();
-        render();
-      });
     });
 
     els.search.addEventListener('input', function () {
@@ -1476,9 +1825,61 @@
     els.viewGrid.addEventListener('click', function () { setView('grid'); });
     els.viewAuto.addEventListener('click', function () { setView('auto'); });
     els.viewList.addEventListener('click', function () { setView('list'); });
+    els.colList.innerHTML = LIST_COLUMN_ORDER.map(function (k) {
+      return '<label class="check-row"><input type="checkbox" data-col="' + k + '"' +
+        (state.columns.indexOf(k) !== -1 ? ' checked' : '') + '>' + LIST_COLUMNS[k].label + '</label>';
+    }).join('');
+
+    els.colBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = els.colPop.hidden;
+      closePops();
+      els.colPop.hidden = !open;
+      els.colBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    els.colPop.addEventListener('click', function (e) { e.stopPropagation(); });
+    els.colPop.addEventListener('change', function (e) {
+      if (!e.target.closest('input[data-col]')) return;
+      var on = {};
+      $$('input[data-col]', els.colPop).forEach(function (b) { on[b.getAttribute('data-col')] = b.checked; });
+      setColumns(LIST_COLUMN_ORDER.filter(function (k) { return on[k]; }));
+    });
 
     els.densityBtns.forEach(function (b) {
       b.addEventListener('click', function () { setDensity(b.getAttribute('data-density')); });
+    });
+
+    // 标签面板（常驻在条件栏下方，不再有开合）
+    els.tagBand.addEventListener('click', function (e) {
+      if (e.target.closest('[data-tag-external]')) {
+        state.tagShowExternal = !state.tagShowExternal;
+        render();
+        return;
+      }
+      var clearLayerBtn = e.target.closest('[data-clear-layer]');
+      if (clearLayerBtn) {
+        clearLayer(clearLayerBtn.getAttribute('data-clear-layer'));
+        render();
+        return;
+      }
+      var virtualBtn = e.target.closest('[data-virtual]');
+      if (virtualBtn) {
+        toggleNoTag(virtualBtn.getAttribute('data-virtual'));
+        render();
+        return;
+      }
+      var opt = e.target.closest('[data-rail="tag"]');
+      if (!opt) return;
+      var value = opt.getAttribute('data-value') || null;
+      // 多选：空值 = 清空；否则切换。重渲染后焦点回到同一个 chip。
+      if (!value) {
+        state.tags = [];
+        state.noTag.A = false;
+        state.noTag.D = false;
+      } else toggleTag(value);
+      render();
+      var again = els.tagBand.querySelector('[data-rail="tag"][data-value="' + (window.CSS && CSS.escape ? CSS.escape(value) : value) + '"]');
+      if (again) again.focus();
     });
 
     // 筛选条件条
@@ -1492,8 +1893,8 @@
         var opt = e.target.closest('[data-rail]');
         if (!opt) return;
         var value = opt.getAttribute('data-value') || null;
+        if (kind === 'type') state.type = value || 'all';
         if (kind === 'color') state.color = state.color === value ? null : value;
-        if (kind === 'tag') state.tag = state.tag === value ? null : value;
         if (kind === 'collection') state.collection = state.collection === value ? null : value;
         if (kind === 'status') state.filters.status = state.filters.status === value ? null : value;
         state.smartId = null;
@@ -1502,78 +1903,35 @@
       });
     });
 
+    // 标签面板键盘导航（↑↓ / ←→ 移动）。
+    els.tagBand.addEventListener('keydown', function (e) {
+      var opts = $$('[data-rail="tag"]', els.tagBand);
+      if (!opts.length) return;
+      var i = opts.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); opts[Math.min(opts.length - 1, i + 1)].focus(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); opts[Math.max(0, i - 1)].focus(); }
+    });
+
     els.favFilter.addEventListener('click', function () {
       state.filters.fav = !state.filters.fav;
       state.smartId = null;
       render();
     });
 
-    els.saveSmart.addEventListener('click', function (e) {
-      e.stopPropagation();
-      var open = els.smartPop.hidden;
-      closePops();
-      els.smartPop.hidden = !open;
-      if (open) {
-        els.smartName.value = '';
-        els.smartName.placeholder = autoSmartName();
-        els.smartName.focus();
-      }
-    });
-
-    els.smartPop.addEventListener('click', function (e) { e.stopPropagation(); });
-
-    function commitSmart() {
-      var name = els.smartName.value.trim() || autoSmartName();
-      var list = loadSmart();
-      list.push({ id: 'sm-' + Date.now().toString(36), name: name, query: currentQuery() });
-      saveSmartList(list);
-      els.smartPop.hidden = true;
-      toast('已保存智能文件夹「' + name + '」');
-      render();
-    }
-
-    els.smartSave.addEventListener('click', commitSmart);
-    els.smartName.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); commitSmart(); }
-      if (e.key === 'Escape') { e.stopPropagation(); els.smartPop.hidden = true; }
-    });
-    els.smartCancel.addEventListener('click', function () { els.smartPop.hidden = true; });
-
-    els.smartList.addEventListener('click', function (e) {
-      var del = e.target.closest('[data-smart-del]');
-      if (del) {
-        var id = del.getAttribute('data-smart-del');
-        saveSmartList(loadSmart().filter(function (f) { return f.id !== id; }));
-        if (state.smartId === id) state.smartId = null;
-        toast('已删除智能文件夹');
-        render();
-        return;
-      }
-      var btn = e.target.closest('[data-smart]');
-      if (btn) {
-        var folder = smartById(btn.getAttribute('data-smart'));
-        if (folder) { closeSidebar(); applySmart(folder); }
-      }
+    // 「+ 筛选」折叠标签面板，给网格腾高度；折叠不改变筛选状态。
+    els.filterToggle.addEventListener('click', function () {
+      var willOpen = els.tagBand.hidden;
+      els.tagBand.hidden = !willOpen;
+      els.filterToggle.textContent = willOpen ? '− 筛选' : '+ 筛选';
+      els.filterToggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     });
 
     document.addEventListener('click', function (e) {
       if (!e.target.closest('.cond')) closePops();
     });
 
-    els.activeFilters.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-clear]');
-      if (b) clearFilters(b.getAttribute('data-clear'));
-    });
-
-    els.selectModeBtn.addEventListener('click', function () {
-      state.selectMode = !state.selectMode;
-      if (!state.selectMode) state.selected = {};
-      render();
-    });
-
     $('#selClear').addEventListener('click', function () {
       state.selected = {};
-      state.selectMode = false;
       render();
     });
 
@@ -1584,7 +1942,6 @@
       D.saveFavorites(map);
       toast('已收藏 ' + ids.length + ' 项素材', 'star');
       state.selected = {};
-      state.selectMode = false;
       render();
     });
 
@@ -1604,7 +1961,6 @@
       }
       if (state.openId && ids.indexOf(state.openId) !== -1) closeDrawer();
       state.selected = {};
-      state.selectMode = false;
       render();
     });
 
@@ -1670,9 +2026,15 @@
       }).catch(function (err) { toast(err.message, 'error'); });
     });
     $('#uploadClose').addEventListener('click', closeUpload);
+    $('#openSettings').addEventListener('click', function () {
+      closeSidebar();
+      window.AtlasSettings.open();
+    });
+
     $('#uploadCancel').addEventListener('click', closeUpload);
     els.modalScrim.addEventListener('click', function () {
-      if (els.collectionModal.classList.contains('is-open')) closeCollections();
+      if (els.settingsModal.classList.contains('is-open')) window.AtlasSettings.close();
+      else if (els.collectionModal.classList.contains('is-open')) closeCollections();
       else closeUpload();
     });
 
@@ -1704,7 +2066,16 @@
     els.drawerPrev.addEventListener('click', function () { stepDrawer(-1); });
     els.drawerNext.addEventListener('click', function () { stepDrawer(1); });
 
+    // 评分：hover 预览、键盘 ←/→ 调分、0 清零（卡片与抽屉共用）
+    [els.results, els.drawer].forEach(function (root) {
+      root.addEventListener('mouseover', starPreview);
+      root.addEventListener('mouseout', starPreviewEnd);
+      root.addEventListener('keydown', starKeys);
+    });
+
     els.drawerBody.addEventListener('click', function (e) {
+      var rate = e.target.closest('[data-rate]');
+      if (rate) { rateAsset(rate); return; }
       var action = e.target.closest('[data-action]');
       if (action) {
         var a = findAsset(state.openId);
@@ -1719,7 +2090,25 @@
           copyRaw(a.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
         }
         if (act === 'copy-body') {
-          copyRaw(a.body || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+          copyRaw(shownBodyOf(a) || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+        }
+        if (act === 'toggle-body-view') {
+          state.bodyView = state.bodyView === 'raw' ? 'clean' : 'raw';
+          renderDrawer(a.id);
+        }
+        if (act === 'tidy-body') {
+          action.disabled = true;
+          action.textContent = '整理中…';
+          S.tidyBody(a.id).then(function (res) {
+            a.bodyClean = res.bodyClean;
+            state.bodyView = 'clean';
+            toast(res.truncated ? '已整理（原文过长，只整理了前几段）' : '已整理', 'ok');
+            renderDrawer(a.id);
+            render();
+          }).catch(function (err) {
+            toast(err.message || '整理失败', 'error');
+            renderDrawer(a.id);
+          });
         }
         if (act === 'copy-path') {
           copyFilePath(a, action);
@@ -1763,7 +2152,26 @@
       }
       var rm = e.target.closest('[data-remove-tag]');
       if (rm) { removeTag(state.openId, rm.getAttribute('data-remove-tag')); return; }
-      if (e.target.closest('[data-add-tag]')) { showTagInput(); return; }
+      var et = e.target.closest('[data-edit-tag]');
+      if (et) {
+        var editing = S.byId(state.openId);
+        if (!editing) return;
+        var tagName = et.getAttribute('data-edit-tag');
+        window.AtlasTagEdit.open(et, editing, window.AtlasTagEdit.axisOfTag(editing, tagName), function () {
+          renderDrawer(editing.id);
+          render();
+        });
+        return;
+      }
+      if (e.target.closest('[data-add-tag]')) {
+        var adding = S.byId(state.openId);
+        if (!adding) return;
+        window.AtlasTagEdit.open(e.target.closest('[data-add-tag]'), adding, null, function () {
+          renderDrawer(adding.id);
+          render();
+        });
+        return;
+      }
       var rel = e.target.closest('[data-related]');
       if (rel) { openDrawer(rel.getAttribute('data-related'), rel); return; }
     });
@@ -1811,8 +2219,10 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        if (!els.cond.color.pop.hidden || !els.cond.tag.pop.hidden || !els.cond.collection.pop.hidden || !els.cond.status.pop.hidden || !els.smartPop.hidden) {
+        if (!els.cond.color.pop.hidden || !els.cond.collection.pop.hidden || !els.cond.status.pop.hidden || !els.colPop.hidden) {
           closePops();
+        } else if (els.settingsModal.classList.contains('is-open')) {
+          window.AtlasSettings.close();
         } else if (els.collectionModal.classList.contains('is-open')) {
           closeCollections();
         } else if (els.uploadModal.classList.contains('is-open')) {
@@ -1848,7 +2258,14 @@
     var color = p.get('color');
     if (color && D.PALETTES.indexOf(color) !== -1) state.color = color;
     var tag = p.get('tag');
-    if (tag) state.tag = tag;
+    if (tag) {
+      state.tags = tag.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    var no = p.get('no');
+    if (no) {
+      var parts = no.split(',');
+      state.noTag = { A: parts.indexOf('A') !== -1, D: parts.indexOf('D') !== -1 };
+    }
     var col = p.get('collection');
     if (col && D.COLLECTIONS.some(function (c) { return c.name === col; })) state.collection = col;
     var scope = p.get('scope');
@@ -1865,7 +2282,8 @@
         state.scope = sq.scope || 'all';
         state.type = sq.type || 'all';
         state.collection = sq.collection || null;
-        state.tag = sq.tag || null;
+        state.tags = Array.isArray(sq.tags) ? sq.tags.slice() : (sq.tag ? [sq.tag] : []);
+        state.noTag = { A: !!(sq.noTag && sq.noTag.A), D: !!(sq.noTag && sq.noTag.D) };
         state.color = sq.color || null;
         state.q = sq.q || '';
         state.sort = sq.sort || 'updated';
@@ -1881,6 +2299,7 @@
       if (savedView === 'grid' || savedView === 'auto' || savedView === 'list') state.view = savedView;
       var savedDensity = localStorage.getItem('atlas:density');
       if (savedDensity === 's' || savedDensity === 'm' || savedDensity === 'l') state.density = savedDensity;
+      state.columns = loadColumns();
       var savedTheme = localStorage.getItem('atlas:theme');
       if (savedTheme === 'light' || savedTheme === 'dark') setTheme(savedTheme);
     } catch (e) {}

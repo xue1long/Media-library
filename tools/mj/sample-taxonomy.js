@@ -355,24 +355,17 @@ const SAMPLE_TAXONOMY = (() => {
      规则版保留作回退备份与对照物（ADR-0049 §12），**不接界面**。
      标签可能缺失或全空（那批作业还没打标）—— 一律降级成空数组，不抛错。 */
 
-  /** 受控词表兜底：产物还没带 EXPLORE_TAGS 时用这份。
-      与 config/explore-tags.yaml 同一份取值 —— 改词表要同步改这里
-      （与资料库的 TOPIC_FALLBACK 一样的同步负担）。 */
-  const STYLES = ['电影感', '胶片感', '摄影', '水墨', '水彩', '油画', '动漫', '插画', '概念艺术', '平面设计'];
-  const TOPICS = ['古风', '神话', '奇幻', '科幻', '当代生活', '复古年代'];
-
-  /** 产物里的受控词表。产物名两个都认：契约写的是 EXPLORE_TAGS，
-      config/explore-tags.yaml 的注释里写的是 SAMPLE_TAGS —— 免得服务端选了另一个名，
-      界面的筛选框就空着。 */
+  /** 受控词表只存在于 pools/mj.json（替换了原来与 explore-tags.yaml 同步的常量副本）。
+      这里只认烘焙进产物的词表；产物没带就返回空，让调用方显式降级。 */
   function tagVocab() {
     const baked = (typeof EXPLORE_TAGS !== 'undefined' && EXPLORE_TAGS)
       || (typeof SAMPLE_TAGS !== 'undefined' && SAMPLE_TAGS)
       || null;
-    const pick = (list, fallback) => (Array.isArray(list) && list.length ? list : fallback);
+    const pick = (list) => (Array.isArray(list) && list.length ? list : []);
     return {
-      subjects: pick(baked && baked.subjects, SUBJECTS),
-      styles: pick(baked && baked.styles, STYLES),
-      topics: pick(baked && baked.topics, TOPICS),
+      subjects: pick(baked && baked.subjects),
+      styles: pick(baked && baked.styles),
+      topics: pick(baked && baked.topics),
     };
   }
 
@@ -451,9 +444,8 @@ const SAMPLE_TAXONOMY = (() => {
     labelOf,
     distribution,
     explain,
-    /* 模型标签（ADR-0049）：界面读的是这一组，规则版只作对照物 */
-    STYLES,
-    TOPICS,
+    /* 模型标签（ADR-0049）：界面读的是这一组，规则版只作对照物。
+       词表本体在 pools/mj.json，经 tagVocab() 读取烘焙产物。 */
     tagVocab,
     tagsOf,
     stylesOf,

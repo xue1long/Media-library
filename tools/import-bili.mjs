@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { openDb, nextId, insertAsset, transaction, ensureCollection, localIso } from '../server/db.mjs';
+import { openDb, nextId, insertAsset, writeAsset, transaction, ensureCollection, localIso } from '../server/db.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -133,16 +133,17 @@ export async function importBili({
   const galleryRoot = path.join(libraryDir, 'gallery', 'bili');
   if (!dryRun) ensureCollection(db, COLLECTION);
 
-  const known = new Set();
-  for (const row of db.prepare("SELECT origin FROM assets WHERE origin LIKE '%\"system\":\"bili\"%'").all()) {
+  // 已导入的按 platform:videoId 对齐，记下 id 与发布时间，用来回填老记录。
+  const known = new Map();
+  for (const row of db.prepare("SELECT id, origin, publishedAt FROM assets WHERE origin LIKE '%\"system\":\"bili\"%'").all()) {
     try {
       const origin = JSON.parse(row.origin);
-      if (origin.id) known.add(origin.id);
+      if (origin.id) known.set(origin.id, { id: row.id, publishedAt: row.publishedAt || '' });
     } catch {}
   }
 
   const report = {
-    rows: rows.length, imported: 0, skippedDup: 0, withBody: 0, indexOnly: 0,
+    rows: rows.length, imported: 0, skippedDup: 0, publishedBackfill: 0, withBody: 0, indexOnly: 0,
     coverLocal: 0, coverDownloaded: 0, coverMissing: 0, coverFailed: [], bodyMissing: [],
     perPlatform: {}, perPlatformBody: {}
   };
@@ -159,7 +160,20 @@ export async function importBili({
     const label = PLATFORM_LABEL[platform] || platform;
     const key = platform + ':' + row.videoId;
     report.perPlatform[platform] = (report.perPlatform[platform] || 0) + 1;
-    if (known.has(key)) { report.skippedDup += 1; continue; }
+    const existing = known.get(key);
+    if (existing) {
+      // 已导入：只补发布时间（老记录当年没这列），不碰其它字段。
+      const published = dateOf(row.uploadedAt);
+      if (published && !existing.publishedAt && !dryRun) {
+        writeAsset(db, existing.id, { publishedAt: published });
+        existing.publishedAt = published;
+        report.publishedBackfill += 1;
+      } else if (published && !existing.publishedAt) {
+        report.publishedBackfill += 1;
+      }
+      report.skippedDup += 1;
+      continue;
+    }
 
     let body = '';
     let bodyExt = '';
@@ -246,6 +260,7 @@ export async function importBili({
       bytes: coverBytes + (body ? Buffer.byteLength(body) : 0),
       createdAt: created,
       updatedAt: created,
+      publishedAt: dateOf(row.uploadedAt),
       lastUsed: null,
       shotAt: null,
       author: row.uploader || '',
@@ -299,6 +314,7 @@ if (isMain) {
   });
   console.log(JSON.stringify({
     rows: report.rows, imported: report.imported, skippedDup: report.skippedDup,
+    publishedBackfill: report.publishedBackfill,
     withBody: report.withBody, indexOnly: report.indexOnly,
     coverLocal: report.coverLocal, coverDownloaded: report.coverDownloaded,
     coverMissing: report.coverMissing, coverFailed: report.coverFailed.length,

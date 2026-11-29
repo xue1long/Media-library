@@ -1,0 +1,129 @@
+// 打标池：集合 → 池文件 → 候选；写入时池内放行、既有池外标签保留、新池外标签自动入池。
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index.mjs';
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+let tmp;
+let app;
+let poolsDir;
+let eagle;
+let library;
+let assetId;
+
+const api = (p, init) => fetch('http://127.0.0.1:' + app.port + p, init);
+const json = async (p, init) => {
+  const r = await api(p, init);
+  return { status: r.status, body: await r.json() };
+};
+const patchTags = (id, tags) => json('/api/assets/' + id, {
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ tags })
+});
+const readPool = () => JSON.parse(fs.readFileSync(path.join(poolsDir, 'main.json'), 'utf8'));
+
+before(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-pools-'));
+  eagle = path.join(tmp, 'eagle');
+  library = path.join(tmp, 'library');
+  poolsDir = path.join(tmp, 'pools');
+  fs.mkdirSync(path.join(eagle, 'images'), { recursive: true });
+  fs.mkdirSync(poolsDir, { recursive: true });
+  fs.writeFileSync(path.join(eagle, 'metadata.json'), JSON.stringify({
+    folders: [{ id: 'F1', name: '主图', children: [] }]
+  }));
+  const dir = path.join(eagle, 'images', 'AAA.info');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'pic.png'), PNG);
+  fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({
+    id: 'AAA', name: '样例甲', size: PNG.length, btime: Date.now(), mtime: 1700000000000,
+    lastModified: 1700000000000, ext: 'png', tags: ['样例'], folders: ['F1'],
+    isDeleted: false, url: '', annotation: '', width: 1, height: 1, noThumbnail: false,
+    palettes: [{ color: [251, 140, 111], ratio: 25 }]
+  }));
+  fs.writeFileSync(path.join(poolsDir, 'pools.json'), JSON.stringify({
+    default: 'generic.json',
+    collections: { '主图': 'main.json' }
+  }));
+  fs.writeFileSync(path.join(poolsDir, 'main.json'), JSON.stringify({
+    name: '主图池',
+    patterns: ['^MJ v[0-9.]+$'],
+    aliases: { '旧标签': '摄影' },
+    tags: [{ name: '摄影', sort_order: 10 }]
+  }));
+  fs.writeFileSync(path.join(poolsDir, 'generic.json'), JSON.stringify({
+    name: '通用池', tags: [{ name: '其他', sort_order: 10 }]
+  }));
+
+  app = await startServer({ port: 0, libraryDir: library, eagleDir: eagle, poolsDir, seed: false, root: process.cwd() });
+  const scan = await json('/api/scan', { method: 'POST' });
+  assert.equal(scan.status, 200);
+  const boot = await json('/api/bootstrap');
+  assetId = boot.body.assets[0].id;
+});
+
+after(async () => {
+  if (app) await app.close();
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('GET /api/pools：集合绑定与有序候选', async () => {
+  const { status, body } = await json('/api/pools');
+  assert.equal(status, 200);
+  assert.equal(body.collections['主图'], 'main.json');
+  assert.deepEqual(body.pools['main.json'].tags, ['摄影']);
+  assert.equal(body.pools['main.json'].name, '主图池');
+  assert.deepEqual(body.pools['main.json'].patterns, ['^MJ v[0-9.]+$']);
+  assert.deepEqual(body.pools['main.json'].aliases, { '旧标签': '摄影' });
+});
+
+test('池内标签放行；素材上已有的池外标签保留且不污染池', async () => {
+  // 扫描带进来 ['样例']（池外），PATCH 加一个池内的「摄影」。
+  const before = readPool();
+  const { status, body } = await patchTags(assetId, ['样例', '摄影']);
+  assert.equal(status, 200);
+  assert.deepEqual(body.tags, ['样例', '摄影'], '导入来的池外标签不能被清掉');
+  assert.deepEqual(readPool(), before, '池内标签与既有池外标签都不该写回池');
+});
+
+test('现场新建的标签自动入池（Q3：人工可新增）', async () => {
+  const { status, body } = await patchTags(assetId, ['摄影', '新标签']);
+  assert.equal(status, 200);
+  assert.deepEqual(body.tags, ['摄影', '新标签']);
+  assert.ok(readPool().tags.some((t) => t.name === '新标签'), '新标签应写回池文件');
+  const pools = await json('/api/pools');
+  assert.ok(pools.body.pools['main.json'].tags.includes('新标签'));
+});
+
+test('正则生成的标签（MJ v8.2）视为池内', async () => {
+  const before = readPool();
+  const { status, body } = await patchTags(assetId, ['摄影', 'MJ v8.2']);
+  assert.equal(status, 200);
+  assert.deepEqual(body.tags, ['摄影', 'MJ v8.2']);
+  assert.deepEqual(readPool(), before, '命中正则的标签不该进池');
+});
+
+test('重复标签去重，超过 40 个按上限截断', async () => {
+  const dup = await patchTags(assetId, ['摄影', '摄影']);
+  assert.deepEqual(dup.body.tags, ['摄影']);
+
+  const many = Array.from({ length: 45 }, (_, i) => '标签' + i);
+  const { body } = await patchTags(assetId, many);
+  assert.equal(body.tags.length, 40);
+});
+
+test('别名归一：写入旧名得到新名，且不污染池', async () => {
+  const before = readPool();
+  const { status, body } = await patchTags(assetId, ['旧标签']);
+  assert.equal(status, 200);
+  assert.deepEqual(body.tags, ['摄影'], '旧名应被归一为新名');
+  assert.deepEqual(readPool(), before, '旧名不该被当作新标签写回池');
+});

@@ -1,0 +1,10 @@
+{
+  "_comment": "集合 → 池文件。集合名与 assets.collection 同一套字符串（ADR 0005）。未登记的集合落 default。",
+  "default": "generic.json",
+  "collections": {
+    "AI 生图参考": "ai-image.json",
+    "视频转录": "bili.json",
+    "MJ 社区样本": "mj.json",
+    "我的素材": "mj.json"
+  }
+}

@@ -76,18 +76,12 @@
         <div id="sideCollections"></div>
       </nav>
 
-      <nav class="side-group" aria-label="标签">
-        <p class="side-label">标签</p>
-        <button class="side-link" data-tag="品牌" type="button"><span class="dot dot-warn"></span>品牌</button>
-        <button class="side-link" data-tag="产品" type="button"><span class="dot dot-steel"></span>产品</button>
-        <button class="side-link" data-tag="城市" type="button"><span class="dot dot-ink"></span>城市</button>
-        <button class="side-link" data-tag="人物" type="button"><span class="dot dot-danger"></span>人物</button>
-      </nav>
-
-      <nav class="side-group" aria-label="智能文件夹">
-        <p class="side-label">智能文件夹</p>
-        <div class="smart-list" id="smartList"></div>
-        <p class="side-empty" id="smartEmpty">在筛选条右侧可把当前条件保存为智能文件夹</p>
+      <nav class="side-group" aria-label="设置">
+        <p class="side-label">设置</p>
+        <button class="side-link" id="openSettings" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-1.8-3.1-2 .8a7.6 7.6 0 0 0-2.6-1.5L14.4 3h-3.6l-.3 2.4A7.6 7.6 0 0 0 7.9 6.9l-2-.8-1.8 3.1 1.7 1.3a7.6 7.6 0 0 0 0 3l-1.7 1.3 1.8 3.1 2-.8a7.6 7.6 0 0 0 2.6 1.5l.3 2.4h3.6l.3-2.4a7.6 7.6 0 0 0 2.6-1.5l2 .8 1.8-3.1Z"/></svg>
+          设置
+        </button>
       </nav>
 
       <div class="storage">
@@ -104,30 +98,7 @@
 
     <main class="main" id="main">
       <div class="page">
-        <header class="page-head" data-od-id="page-head">
-          <div>
-            <p class="eyebrow">LIBRARY · 个人工作区</p>
-            <h1 id="pageTitle">素材库</h1>
-            <p class="page-sub"><span class="num" id="assetCount">–</span> 项素材 · 共 <span class="num" id="shotCount">–</span> 张 · 最近更新 <span id="lastUpdated">–</span></p>
-          </div>
-          <div class="page-actions">
-            <button class="btn btn-secondary btn-sm" id="selectModeBtn" aria-pressed="false">批量选择</button>
-            <button class="btn btn-primary btn-sm" data-upload>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-              上传素材
-            </button>
-          </div>
-        </header>
-
         <section class="library" data-od-id="library">
-          <div class="tabs" role="tablist" aria-label="素材类型">
-            <button class="tab" role="tab" data-type="all" aria-selected="true">全部 <span class="num">–</span></button>
-            <button class="tab" role="tab" data-type="image" aria-selected="false">图片 <span class="num">–</span></button>
-            <button class="tab" role="tab" data-type="article" aria-selected="false">图文 <span class="num">–</span></button>
-            <button class="tab" role="tab" data-type="doc" aria-selected="false">文档 <span class="num">–</span></button>
-            <button class="tab" role="tab" data-type="video" aria-selected="false">视频 <span class="num">–</span></button>
-          </div>
-
           <div class="toolbar">
             <label class="search">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
@@ -139,6 +110,7 @@
                 <option value="created">最早创建</option>
                 <option value="name">名称 A–Z</option>
                 <option value="size">文件大小</option>
+                <option value="rating">评分从高到低</option>
               </select>
               <div class="segmented density" role="group" aria-label="缩略图密度">
                 <button type="button" data-density="s" aria-pressed="false" aria-label="小尺寸缩略图">S</button>
@@ -156,17 +128,25 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
                 </button>
               </div>
+              <div class="col-wrap" id="colWrap" hidden>
+                <button class="chip-btn" id="colBtn" type="button" aria-expanded="false" aria-controls="colPop" title="选择显示列">列</button>
+                <div class="popover col-pop" id="colPop" hidden>
+                  <p class="pop-title">显示列</p>
+                  <label class="check-row"><input type="checkbox" checked disabled>名称（固定）</label>
+                  <div class="col-opts" id="colList"></div>
+                </div>
+              </div>
             </div>
           </div>
 
           <div class="filter-rail" id="filterRail" aria-label="筛选条件">
+            <div class="cond" data-cond="type">
+              <button class="chip-btn cond-btn" id="condTypeBtn" type="button" aria-expanded="false" aria-controls="condType">类型</button>
+              <div class="popover cond-pop" id="condType" hidden></div>
+            </div>
             <div class="cond" data-cond="color">
               <button class="chip-btn cond-btn" id="condColorBtn" type="button" aria-expanded="false" aria-controls="condColor">颜色</button>
               <div class="popover cond-pop" id="condColor" hidden></div>
-            </div>
-            <div class="cond" data-cond="tag">
-              <button class="chip-btn cond-btn" id="condTagBtn" type="button" aria-expanded="false" aria-controls="condTag">标签</button>
-              <div class="popover cond-pop" id="condTag" hidden></div>
             </div>
             <div class="cond" data-cond="collection">
               <button class="chip-btn cond-btn" id="condCollectionBtn" type="button" aria-expanded="false" aria-controls="condCollection">集合</button>
@@ -180,20 +160,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.6-4.8 2.6.9-5.4L4.2 9.7l5.4-.8Z"/></svg>
               仅收藏
             </button>
-            <div class="active-filters" id="activeFilters" hidden></div>
             <span class="rail-grow"></span>
-            <div class="cond save-smart">
-              <button class="btn btn-ghost btn-sm" id="saveSmart" type="button" disabled>保存为智能文件夹</button>
-              <div class="popover smart-pop" id="smartPop" hidden>
-                <p class="pop-title">保存当前筛选</p>
-                <input class="smart-name" id="smartName" type="text" placeholder="例如：待清理的暖色图" maxlength="20" aria-label="智能文件夹名称">
-                <div class="pop-foot">
-                  <button class="btn btn-ghost btn-sm" id="smartCancel" type="button">取消</button>
-                  <button class="btn btn-secondary btn-sm" id="smartSave" type="button">保存</button>
-                </div>
-              </div>
-            </div>
+            <button class="chip-btn" id="filterToggle" type="button" aria-expanded="true" aria-controls="tagBand">− 筛选</button>
           </div>
+          <section class="tag-band" id="tagBand" aria-label="标签筛选"></section>
           <div class="selection-bar" id="selectionBar" hidden>
             <span>已选 <b id="selCount">0</b> 项</span>
             <span class="grow"></span>
@@ -276,11 +246,75 @@
       <input type="file" id="fileInput" accept="image/*,video/*,.pdf,.doc,.docx,.md,.txt" multiple hidden>
     </div>
     <div id="fileList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    <label class="upload-target">
+      <span>上传到</span>
+      <select class="select" id="uploadCollection" aria-label="上传到哪个集合"></select>
+    </label>
     <label class="check-row merge-row" title="多图素材上传待接入，第一版一文件一素材"><input type="checkbox" id="mergeUpload" disabled> 多个图片合并为一个多图素材</label>
   </div>
   <div class="modal-foot">
     <button class="btn btn-secondary btn-sm" id="uploadCancel">取消</button>
     <button class="btn btn-primary btn-sm" id="startUpload" disabled>开始上传</button>
+  </div>
+</div>
+
+<!-- 设置：左右栏，左菜单右内容（LLM 提供商 / 关于） -->
+<div class="modal modal-wide settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" inert>
+  <div class="settings-layout">
+    <aside class="settings-nav" aria-label="设置分区">
+      <p class="side-label">设置</p>
+      <button class="settings-tab is-active" type="button" data-settings-tab="llm">LLM 提供商</button>
+      <button class="settings-tab" type="button" data-settings-tab="about">关于</button>
+      <span class="rail-grow"></span>
+      <button class="btn btn-ghost btn-sm" type="button" id="settingsClose">关闭</button>
+    </aside>
+    <section class="settings-main">
+      <div class="settings-pane" data-settings-pane="llm">
+        <header class="settings-head">
+          <div>
+            <h2 id="settingsTitle">LLM 提供商</h2>
+            <p>用于自动打标。密钥只存本机（SQLite meta），接口不回传明文。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" id="llmAdd">新增提供商</button>
+        </header>
+        <div class="llm-layout">
+          <div class="llm-list" id="llmList" aria-label="提供商列表"></div>
+          <form class="llm-form" id="llmForm" autocomplete="off">
+            <input type="hidden" id="llmId">
+            <input type="hidden" id="llmApi">
+            <input type="hidden" id="llmChatPath">
+            <input type="hidden" id="llmModelsUrl">
+            <label class="llm-field">提供商<select id="llmPreset"></select></label>
+            <label class="llm-field">名称<input id="llmName" maxlength="40" placeholder="例如 DeepSeek / 本地 Ollama"></label>
+            <label class="llm-field">Base URL<input id="llmBase" maxlength="300" placeholder="https://api.deepseek.com/v1"></label>
+            <label class="llm-field">API Key<input id="llmKey" type="password" autocomplete="new-password" placeholder="留空 = 不修改已保存的密钥"></label>
+            <label class="llm-field">模型
+              <span class="llm-model-row">
+                <input id="llmModel" list="llmModelOptions" maxlength="80" placeholder="点「拉取模型」后选择，或直接手填">
+                <button class="btn btn-secondary btn-sm" type="button" id="llmPull">拉取模型</button>
+              </span>
+            </label>
+            <datalist id="llmModelOptions"></datalist>
+            <label class="check-row"><input type="checkbox" id="llmVision"> 支持视觉（可读封面）</label>
+            <label class="check-row"><input type="checkbox" id="llmDefault"> 设为默认（打标用这个）</label>
+            <div class="llm-form-foot">
+              <button class="btn btn-secondary btn-sm" type="button" id="llmTest">测试连接</button>
+              <button class="btn btn-primary btn-sm" type="submit">保存</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="llmDelete">删除</button>
+            </div>
+            <p class="llm-status" id="llmStatus" role="status"></p>
+          </form>
+        </div>
+      </div>
+      <div class="settings-pane" data-settings-pane="about" hidden>
+        <header class="settings-head"><div><h2>关于</h2><p>Atlas 素材库 · 本地服务</p></div></header>
+        <dl class="settings-about">
+          <dt>版本</dt><dd>1.0.0</dd>
+          <dt>库目录</dt><dd id="aboutDir">—</dd>
+          <dt>数据</dt><dd>SQLite（library/atlas.sqlite），原图只读引用</dd>
+        </dl>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -318,9 +352,12 @@
 
 <script src="js/imported-prompts.js"></script>
 <script src="js/data.js"></script>
+<script src="js/tag-layers.js"></script>
 <script src="js/store.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/thumb.js"></script>
 <script src="js/app.js"></script>
+<script src="js/tag-edit.js"></script>
+<script src="js/settings.js"></script>
 </body>
 </html>

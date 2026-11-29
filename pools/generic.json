@@ -1,0 +1,211 @@
+{
+  "_comment": "小集合（品牌视觉 / 社媒模板 / 动效素材 / 访谈记录 / 产品摄影 / 长文配图）的默认池：只收录现有标签，新增标签走人工现场创建。新集合未在 pools.json 中登记时落在这里。",
+  "name": "通用池",
+  "patterns": [],
+  "tags": [
+    {
+      "name": "产品",
+      "sort_order": 10
+    },
+    {
+      "name": "品牌",
+      "sort_order": 20
+    },
+    {
+      "name": "城市",
+      "sort_order": 30
+    },
+    {
+      "name": "自然",
+      "sort_order": 40
+    },
+    {
+      "name": "模板",
+      "sort_order": 50
+    },
+    {
+      "name": "生活",
+      "sort_order": 60
+    },
+    {
+      "name": "雨",
+      "sort_order": 70
+    },
+    {
+      "name": "空镜",
+      "sort_order": 80
+    },
+    {
+      "name": "访谈",
+      "sort_order": 90
+    },
+    {
+      "name": "静物",
+      "sort_order": 100
+    },
+    {
+      "name": "材质",
+      "sort_order": 110
+    },
+    {
+      "name": "横版",
+      "sort_order": 120
+    },
+    {
+      "name": "纹理",
+      "sort_order": 130
+    },
+    {
+      "name": "纸张",
+      "sort_order": 140
+    },
+    {
+      "name": "背景",
+      "sort_order": 150
+    },
+    {
+      "name": "海报",
+      "sort_order": 160
+    },
+    {
+      "name": "发布",
+      "sort_order": 170
+    },
+    {
+      "name": "倒计时",
+      "sort_order": 180
+    },
+    {
+      "name": "规范",
+      "sort_order": 190
+    },
+    {
+      "name": "文档",
+      "sort_order": 200
+    },
+    {
+      "name": "排期",
+      "sort_order": 210
+    },
+    {
+      "name": "表格",
+      "sort_order": 220
+    },
+    {
+      "name": "授权",
+      "sort_order": 230
+    },
+    {
+      "name": "合规",
+      "sort_order": 240
+    },
+    {
+      "name": "桌面",
+      "sort_order": 250
+    },
+    {
+      "name": "俯拍",
+      "sort_order": 260
+    },
+    {
+      "name": "长图",
+      "sort_order": 270
+    },
+    {
+      "name": "提示词",
+      "sort_order": 280
+    },
+    {
+      "name": "选题",
+      "sort_order": 290
+    },
+    {
+      "name": "小红书",
+      "sort_order": 300
+    },
+    {
+      "name": "清单",
+      "sort_order": 310
+    },
+    {
+      "name": "竖版",
+      "sort_order": 320
+    },
+    {
+      "name": "短视频",
+      "sort_order": 330
+    },
+    {
+      "name": "片头",
+      "sort_order": 340
+    },
+    {
+      "name": "动效",
+      "sort_order": 350
+    },
+    {
+      "name": "演示",
+      "sort_order": 360
+    },
+    {
+      "name": "录屏",
+      "sort_order": 370
+    },
+    {
+      "name": "播客",
+      "sort_order": 380
+    },
+    {
+      "name": "shownotes",
+      "sort_order": 390
+    },
+    {
+      "name": "纪要",
+      "sort_order": 400
+    },
+    {
+      "name": "策划",
+      "sort_order": 410
+    },
+    {
+      "name": "栏目",
+      "sort_order": 420
+    },
+    {
+      "name": "花絮",
+      "sort_order": 430
+    },
+    {
+      "name": "暖光",
+      "sort_order": 440
+    },
+    {
+      "name": "细节",
+      "sort_order": 450
+    },
+    {
+      "name": "夜景",
+      "sort_order": 460
+    },
+    {
+      "name": "长曝光",
+      "sort_order": 470
+    },
+    {
+      "name": "人物",
+      "sort_order": 480
+    },
+    {
+      "name": "自然光",
+      "sort_order": 490
+    },
+    {
+      "name": "海",
+      "sort_order": 500
+    },
+    {
+      "name": "黄昏",
+      "sort_order": 510
+    }
+  ]
+}

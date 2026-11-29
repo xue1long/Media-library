@@ -9,6 +9,8 @@
   var trashSet = Object.create(null);
   var favCache = null;
   var countCache = null;
+  // 打标池：集合 → 池文件 → 有序候选。服务端读 pools/，这里只缓存一次。
+  var pools = { default: '', collections: {}, pools: {} };
 
   function reindex() {
     index = Object.create(null);
@@ -112,22 +114,35 @@
 
     init: function () {
       var url = '/api/bootstrap';
-      return fetch(url, { headers: { Accept: 'application/json' } })
-        .then(function (res) {
+      return Promise.all([
+        fetch(url, { headers: { Accept: 'application/json' } }).then(function (res) {
           if (!res.ok) throw new Error('HTTP ' + res.status);
           return res.json();
-        })
-        .then(function (data) { applyBootstrap(data); return data; })
-        .catch(function (err) {
-          renderBootError(err);
-          throw err;
-        });
+        }),
+        // 池拿不到不算启动失败：面板退回全库频次，写入仍由服务端兜底。
+        fetch('/api/pools').then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; })
+      ]).then(function (pair) {
+        if (pair[1]) pools = pair[1];
+        applyBootstrap(pair[0]);
+        return pair[0];
+      }).catch(function (err) {
+        renderBootError(err);
+        throw err;
+      });
     },
 
     assets: function () { return assets; },
     trash: function () { return trash; },
     byId: function (id) { return index[id] || null; },
     isTrash: function (id) { return !!trashSet[id]; },
+
+    pools: function () { return pools; },
+    /** 集合当前池的有序标签；集合没登记池时落 default，再没有就空数组。 */
+    poolTagsFor: function (collection) {
+      var file = pools.collections[collection] || pools.default;
+      var p = pools.pools[file];
+      return p && Array.isArray(p.tags) ? p.tags : [];
+    },
 
     addUpload: function (file, opts) {
       opts = opts || {};
@@ -203,9 +218,34 @@
       return patch(id, { tags: tags.slice() }, { tags: tags.slice() });
     },
 
+    /** 评分 0–5，0 = 未评分。 */
+    setRating: function (id, value) {
+      var a = index[id];
+      if (!a) return false;
+      var n = Math.max(0, Math.min(5, Math.round(Number(value) || 0)));
+      return patch(id, { rating: n }, { rating: n });
+    },
+
+    /** 正文整理：服务端拿默认 LLM 提供商调用，整理版写回 bodyClean。 */
+    tidyBody: function (id) {
+      return fetch('/api/assets/' + encodeURIComponent(id) + '/tidy', { method: 'POST' })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+            var a = index[id];
+            if (a) a.bodyClean = data.bodyClean;
+            return data;
+          });
+        });
+    },
+
     addTag: function (id, tag) {
       var a = index[id];
       if (!a || !tag || a.tags.indexOf(tag) !== -1) return false;
+      // 现场新建的标签服务端会写回池文件；本地先补上，面板不用等下一次加载。
+      var file = pools.collections[a.collection] || pools.default;
+      var p = pools.pools[file];
+      if (p && Array.isArray(p.tags) && p.tags.indexOf(tag) === -1) p.tags.push(tag);
       return AtlasStore.setTags(id, a.tags.concat([tag]));
     },
 

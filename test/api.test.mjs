@@ -85,6 +85,102 @@ test('扫描是幂等的：跑两次不再新增', async () => {
   ids.BBB = boot.body.assets.find((a) => a.title === '样例乙').id;
 });
 
+test('正文是人工字段：PATCH 能写入，列表载荷仍不带正文', async () => {
+  const boot = await json('/api/bootstrap');
+  const a = byOrigin(boot.body.assets, 'AAA');
+
+  const patched = await json('/api/assets/' + a.id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: '人工补上的正文。' })
+  });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.body.body, '人工补上的正文。');
+
+  // 详情带正文，首屏列表不带（正文与提示词都靠点开时再取）。
+  const detail = await json('/api/assets/' + a.id);
+  assert.equal(detail.body.body, '人工补上的正文。');
+  const listed = byOrigin((await json('/api/bootstrap')).body.assets, 'AAA');
+  assert.equal('body' in listed, false);
+});
+
+test('正文整理：没配 LLM 提供商时拒绝，不改动任何字段', async () => {
+  const boot = await json('/api/bootstrap');
+  const a = byOrigin(boot.body.assets, 'AAA');
+  await json('/api/assets/' + a.id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: '待整理的正文。' })
+  });
+
+  const res = await api('/api/assets/' + a.id + '/tidy', { method: 'POST' });
+  assert.equal(res.status, 400);
+  const data = await res.json();
+  assert.match(data.error, /LLM 提供商/);
+
+  const after = await json('/api/assets/' + a.id);
+  assert.equal(after.body.body, '待整理的正文。');
+  assert.equal(after.body.bodyClean, null);
+});
+
+test('正文整理：配置好提供商后跑通链路，整理版写 bodyClean、原文不动', async () => {
+  const boot = await json('/api/bootstrap');
+  const a = byOrigin(boot.body.assets, 'AAA');
+  const put = await json('/api/settings/llm', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providers: [{ name: '假提供商', base_url: 'https://fake.llm', model: 'fake-model', api_key: 'k' }] })
+  });
+  assert.equal(put.status, 200);
+
+  // 只拦假提供商的请求，本机接口照常走真 fetch。
+  const realFetch = globalThis.fetch;
+  let asked = null;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://fake.llm')) {
+      asked = JSON.parse(init.body);
+      return new Response(JSON.stringify({ choices: [{ message: { content: '## 结论\n- 整理好了' } }] }), {
+        status: 200, headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return realFetch(url, init);
+  };
+  try {
+    const res = await api('/api/assets/' + a.id + '/tidy', { method: 'POST' });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.bodyClean, '## 结论\n- 整理好了');
+    assert.equal(data.truncated, false);
+    assert.equal(asked.model, 'fake-model');
+    assert.match(asked.messages[0].content, /口播噪音/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const after = await json('/api/assets/' + a.id);
+  assert.equal(after.body.bodyClean, '## 结论\n- 整理好了');
+  assert.equal(after.body.body, '待整理的正文。');
+});
+
+test('评分是 0–5 的人工字段：越界夹住，持久化', async () => {
+  const boot = await json('/api/bootstrap');
+  const a = byOrigin(boot.body.assets, 'AAA');
+  const patch = (value) => json('/api/assets/' + a.id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rating: value })
+  });
+
+  assert.equal((await patch(4)).body.rating, 4);
+  assert.equal((await patch(9)).body.rating, 5, '超过 5 夹到 5');
+  assert.equal((await patch(-3)).body.rating, 0, '负数归零');
+  assert.equal((await patch('abc')).body.rating, 0, '非数字归零');
+
+  const after = await json('/api/assets/' + a.id);
+  assert.equal(after.body.rating, 0);
+  assert.equal((await patch(3)).body.rating, 3);
+});
+
 test('人工改过的字段不被重扫覆盖', async () => {
   const boot = await json('/api/bootstrap');
   const a = byOrigin(boot.body.assets, 'AAA');

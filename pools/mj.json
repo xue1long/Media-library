@@ -1,0 +1,151 @@
+{
+  "_comment": "MJ 社区样本与我的素材共用的受控词表：S 风格 / B 主体（slug，label 显示）/ T 题材。词表内容沿用 tools/mj/explore-tags.yaml（ADR-0049 收敛结果），此处为唯一真源。",
+  "name": "MJ 与我的素材",
+  "patterns": [
+    "^MJ v[0-9]+(\\.[0-9]+)?$"
+  ],
+  "tags": [
+    {
+      "name": "电影感",
+      "axis": "S",
+      "sort_order": 10
+    },
+    {
+      "name": "胶片感",
+      "axis": "S",
+      "sort_order": 20
+    },
+    {
+      "name": "摄影",
+      "axis": "S",
+      "sort_order": 30
+    },
+    {
+      "name": "水墨",
+      "axis": "S",
+      "sort_order": 40
+    },
+    {
+      "name": "水彩",
+      "axis": "S",
+      "sort_order": 50
+    },
+    {
+      "name": "油画",
+      "axis": "S",
+      "sort_order": 60
+    },
+    {
+      "name": "动漫",
+      "axis": "S",
+      "sort_order": 70
+    },
+    {
+      "name": "插画",
+      "axis": "S",
+      "sort_order": 80
+    },
+    {
+      "name": "概念艺术",
+      "axis": "S",
+      "sort_order": 90
+    },
+    {
+      "name": "平面设计",
+      "axis": "S",
+      "sort_order": 100
+    },
+    {
+      "name": "person",
+      "label": "人像 / 人物",
+      "axis": "B",
+      "sort_order": 110
+    },
+    {
+      "name": "animal",
+      "label": "动物",
+      "axis": "B",
+      "sort_order": 120
+    },
+    {
+      "name": "still",
+      "label": "静物 / 食物",
+      "axis": "B",
+      "sort_order": 130
+    },
+    {
+      "name": "architecture",
+      "label": "建筑 / 室内",
+      "axis": "B",
+      "sort_order": 140
+    },
+    {
+      "name": "nature",
+      "label": "自然 / 风景",
+      "axis": "B",
+      "sort_order": 150
+    },
+    {
+      "name": "scifi",
+      "label": "科幻 / 奇幻",
+      "axis": "B",
+      "sort_order": 160
+    },
+    {
+      "name": "unknown",
+      "label": "未判定主体",
+      "axis": "B",
+      "sort_order": 170
+    },
+    {
+      "name": "古风",
+      "axis": "T",
+      "sort_order": 180
+    },
+    {
+      "name": "神话",
+      "axis": "T",
+      "sort_order": 190
+    },
+    {
+      "name": "奇幻",
+      "axis": "T",
+      "sort_order": 200
+    },
+    {
+      "name": "科幻",
+      "axis": "T",
+      "sort_order": 210
+    },
+    {
+      "name": "当代生活",
+      "axis": "T",
+      "sort_order": 220
+    },
+    {
+      "name": "复古年代",
+      "axis": "T",
+      "sort_order": 230
+    },
+    {
+      "name": "MJ v8.2",
+      "sort_order": 240
+    },
+    {
+      "name": "小红书",
+      "sort_order": 250
+    },
+    {
+      "name": "幻想",
+      "sort_order": 260
+    },
+    {
+      "name": "抄录清洗",
+      "sort_order": 270
+    },
+    {
+      "name": "看图反推",
+      "sort_order": 280
+    }
+  ]
+}

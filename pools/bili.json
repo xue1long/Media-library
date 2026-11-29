@@ -1,0 +1,74 @@
+{
+  "_comment": "视频转录统一池 v4（43 个标签）。P 平台 3 / A 内容域 6 / A2 子主题 28（parent 指向域）/ D 内容形态 5 / J 无关内容 1。v4 三处修正：① 域边界写成 _priority 一句话规则；② 平台运营归网文后，子主题改名「网文·作者运营」只收作者视角；③ 增加 aliases，旧名自动归一到新名（筛选/深链/写入都先过别名表）。",
+  "name": "视频转录",
+  "patterns": [],
+  "_priority": [
+    "讲写作方法、拆书、开篇、签约收益 → 网文写作；其中平台规则/签约/收益/作者视角归网文子主题。",
+    "讲模型、Agent、提示词、AI 生成 → AI工具与编程；讲人工剪辑、拍摄、调色、口播 → 视频与多媒体。",
+    "讲交付物（PPT、海报、网页、排版）→ 内容创作与设计；讲软件安装与操作、建模 → 知识管理与学习·软件与工具。",
+    "以上都不沾 → 生活与娱乐；已失效、纯数字、无任何可读信息 → 无关内容。",
+    "同一标题出现多个域时，按上面顺序先命中的优先；判不出就只打平台，不硬塞域。"
+  ],
+  "aliases": {
+    "平台运营与变现": "网文写作",
+    "平台·签约与推荐": "网文·签约与推荐",
+    "平台·收益与版权": "网文·收益与版权",
+    "平台·自媒体运营": "网文·作者运营",
+    "网文·自媒体运营": "网文·作者运营",
+    "AI·图像视频生成": "AI·图像与视频生成"
+  },
+  "tags": [
+    { "name": "B站",   "axis": "P", "sort_order": 10 },
+    { "name": "抖音",  "axis": "P", "sort_order": 20 },
+    { "name": "小红书", "axis": "P", "sort_order": 30 },
+
+    { "name": "网文写作",       "axis": "A", "sort_order": 100 },
+    { "name": "AI工具与编程",   "axis": "A", "sort_order": 110 },
+    { "name": "内容创作与设计", "axis": "A", "sort_order": 120 },
+    { "name": "视频与多媒体",   "axis": "A", "sort_order": 130 },
+    { "name": "知识管理与学习", "axis": "A", "sort_order": 150 },
+    { "name": "生活与娱乐",     "axis": "A", "sort_order": 160 },
+
+    { "name": "网文·情节结构",   "axis": "A2", "parent": "网文写作", "sort_order": 200 },
+    { "name": "网文·人物塑造",   "axis": "A2", "parent": "网文写作", "sort_order": 210 },
+    { "name": "网文·文笔与描写", "axis": "A2", "parent": "网文写作", "sort_order": 220 },
+    { "name": "网文·世界观设定", "axis": "A2", "parent": "网文写作", "sort_order": 230 },
+    { "name": "网文·爽点与节奏", "axis": "A2", "parent": "网文写作", "sort_order": 240 },
+    { "name": "网文·题材与类型", "axis": "A2", "parent": "网文写作", "sort_order": 250 },
+    { "name": "网文·拆书与案例", "axis": "A2", "parent": "网文写作", "sort_order": 260 },
+    { "name": "网文·开篇与钩子", "axis": "A2", "parent": "网文写作", "sort_order": 270 },
+    { "name": "网文·大纲与规划", "axis": "A2", "parent": "网文写作", "sort_order": 280 },
+    { "name": "网文·签约与推荐", "axis": "A2", "parent": "网文写作", "sort_order": 290 },
+    { "name": "网文·收益与版权", "axis": "A2", "parent": "网文写作", "sort_order": 292 },
+    { "name": "网文·作者运营",   "axis": "A2", "parent": "网文写作", "sort_order": 294 },
+
+    { "name": "AI·编程与Agent",    "axis": "A2", "parent": "AI工具与编程", "sort_order": 300 },
+    { "name": "AI·提示词与工作流", "axis": "A2", "parent": "AI工具与编程", "sort_order": 310 },
+    { "name": "AI·模型与产品",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 320 },
+    { "name": "AI·图像与视频生成", "axis": "A2", "parent": "AI工具与编程", "sort_order": 330 },
+
+    { "name": "设计·PPT与演示",  "axis": "A2", "parent": "内容创作与设计", "sort_order": 400 },
+    { "name": "设计·网页与动效", "axis": "A2", "parent": "内容创作与设计", "sort_order": 410 },
+    { "name": "设计·视觉与海报", "axis": "A2", "parent": "内容创作与设计", "sort_order": 420 },
+
+    { "name": "视频·剪辑与后期", "axis": "A2", "parent": "视频与多媒体", "sort_order": 500 },
+    { "name": "视频·拍摄与运镜", "axis": "A2", "parent": "视频与多媒体", "sort_order": 510 },
+    { "name": "视频·调色与灯光", "axis": "A2", "parent": "视频与多媒体", "sort_order": 520 },
+
+    { "name": "知识·笔记与知识库", "axis": "A2", "parent": "知识管理与学习", "sort_order": 700 },
+    { "name": "知识·学习方法与认知", "axis": "A2", "parent": "知识管理与学习", "sort_order": 710 },
+    { "name": "知识·软件与工具", "axis": "A2", "parent": "知识管理与学习", "sort_order": 720 },
+
+    { "name": "生活·心理与成长", "axis": "A2", "parent": "生活与娱乐", "sort_order": 800 },
+    { "name": "生活·审美与穿搭", "axis": "A2", "parent": "生活与娱乐", "sort_order": 810 },
+    { "name": "娱乐·影视与游戏", "axis": "A2", "parent": "生活与娱乐", "sort_order": 820 },
+
+    { "name": "实操教程", "axis": "D", "sort_order": 900 },
+    { "name": "案例拆解", "axis": "D", "sort_order": 910 },
+    { "name": "观点经验", "axis": "D", "sort_order": 920 },
+    { "name": "资讯动态", "axis": "D", "sort_order": 930 },
+    { "name": "工具测评", "axis": "D", "sort_order": 940 },
+
+    { "name": "无关内容", "axis": "J", "sort_order": 1100 }
+  ]
+}
