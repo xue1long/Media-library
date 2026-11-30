@@ -1,0 +1,45 @@
+{
+  "_comment": "收藏夹 → 素材库集合的映射。加一个收藏夹就加一条，不用改代码。platform 见 platforms/；source 是平台侧的容器：小红书是 /board/<id> 里那段，抖音是收藏夹名。name 用于快照文件名与 --album。",
+  "albums": [
+    {
+      "platform": "xiaohongshu",
+      "name": "教程",
+      "source": "6940b400000000001103e85d",
+      "collection": "视频转录",
+      "tags": ["小红书"],
+      "enabled": true
+    },
+    {
+      "platform": "douyin",
+      "name": "教程",
+      "source": "教程",
+      "collection": "视频转录",
+      "tags": ["抖音"],
+      "enabled": true
+    },
+    {
+      "platform": "douyin",
+      "name": "图文",
+      "source": "图文",
+      "collection": "视频转录",
+      "tags": ["抖音"],
+      "enabled": true
+    },
+    {
+      "platform": "douyin",
+      "name": "github",
+      "source": "github",
+      "collection": "视频转录",
+      "tags": ["抖音"],
+      "enabled": true
+    },
+    {
+      "platform": "bilibili",
+      "name": "教程",
+      "source": "3745603465",
+      "collection": "视频转录",
+      "tags": ["B站"],
+      "enabled": true
+    }
+  ]
+}

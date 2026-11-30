@@ -19,7 +19,20 @@ node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写�
 node tools/import-bili.mjs               # 导入视频转录（CSV 3,412 条全集 + 产物补正文），CSV 的上传时间落到「发布时间」；重跑只补这一列
 node tools/import-bili.mjs --dry-run     # 只统计
 node tools/fill-published.mjs --write    # 用平台接口补缺失的「发布时间」（目前只做 B站，只补空、不覆盖）
+node tools/fetch-xhs-dates.mjs           # 老工具：只给库里已有小红书素材补发布时间（现由 tools/favorites 覆盖）
+node tools/fill-published.mjs --from-jsonl reports/xhs-dates-<日期>.jsonl --write  # 把采集到的日期写库（只补空）
+#   抖音缺失的发布时间用采集仓库（bilibili-subtitle-fetch）的 Playwright 读详情页「发布时间」，同样落 JSONL 再 --from-jsonl
+npm run sync:fav -- login                # 收藏夹同步（小红书/抖音）：首次扫码（登录态存 library/xhs-cookies.txt）
+npm run sync:fav -- all                  # 以后日常：无头采快照 + 按 origin.id 幂等入「视频转录」（见 tools/favorites/README.md）
+npm run sync:fav -- sync --no-details    # 只要元数据、不开详情页（快，且不容易撞验证码）
+npm run sync:fav -- sync --dry-run --limit 5   # 冒烟：只处理 5 条，不写库
+npm run sync:fav -- sync --gap 4000      # 撞到验证码时放慢；只补还没正文的，跑几次会自己收敛
+npm run sync:fav -- sync --backfill     # 补历史字段：只填空、不动 updatedAt（排序不被刷）
 node tools/import-bili.mjs --no-download # 完全离线，只挂本地已有封面
+node tools/tag-bili.mjs --source llm --only-missing D --dry-run --limit 100   # 只补「内容形态」轴：先看 100 条样本
+node tools/tag-bili.mjs --source llm --only-missing D --write --resume .tmp/form-progress.jsonl --dump .tmp/form-dump.jsonl  # 实写；--restore <dump> 回滚
+node tools/tag-bili.mjs --only-missing D --free --dry-run --dump .tmp/form-free.jsonl   # 词表不够用时：池外自由命名（只落 dump）
+node tools/tag-bili.mjs --apply-dump .tmp/form-apply.jsonl --write                      # 按人工过目的映射只并 D 落库（见 ADR 0012）
 npm run tags:audit                       # 打标池体检：池覆盖率 / 池外标签（只读）
 npm run tags:audit -- --collection "AI 生图参考"
 cp .env.example .env                     # 填 LLM 三项（打标用，见下）
@@ -29,6 +42,8 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 ```
 
 采集的工作区在 `library/mj-workspace/`（快照 + 图片暂存），导入时用硬链接挂进 `library/gallery/mj/`，同盘不占额外空间。窗口外的旧样本留在库里不动。
+
+收藏夹同步是独立的可复用工具，在 `tools/favorites/`（自带说明书 `tools/favorites/README.md`）：`albums.json` 声明「哪个收藏夹 → 进哪个集合」，采集器在浏览器里截站点自己的列表接口响应落快照（抖音则直接读采集仓库的收藏产物），`sync.mjs` 只读快照做幂等入库。加一个收藏夹 = 加一条配置。
 
 打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游），
 词表来自 `pools/mj.json`（唯一真源，见 `docs/tagging-pools.md`）。
@@ -44,5 +59,7 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 - `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
 - `js/settings.js`：设置弹层（左菜单 / 右内容；LLM 提供商，密钥只存本机、接口打码）
 - `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读）
+- `tools/favorites/`：收藏夹同步（小红书 + 抖音；`cli.mjs` 入口 · `sync.mjs` 平台无关导入 · `platforms/` 平台差异 · `albums.json` 配置 · 自带 README）
 - `docs/adr/0004-server-backed-library.md`：为什么从浏览器 IndexedDB 改成服务端（取代 ADR 0003）
+- `docs/adr/0016-xhs-album-sync.md`：小红书专辑同步为什么必须走浏览器截接口（附 406/-104 的实测证据）
 - `CONTEXT.md`：词表；`docs/`：素材管理架构与治理方案

@@ -1,0 +1,39 @@
+{
+  "_comment": "测试用假响应：形状对齐 B站 /x/v3/fav/resource/list，bvid 与标题皆为构造。",
+  "info": { "id": 3745603465, "fid": 37456034, "mid": 30210365, "title": "教程", "media_count": 3 },
+  "medias": [
+    {
+      "bvid": "BV1aaaaaaaa1",
+      "title": "十分钟学会 SolidWorks 装配",
+      "cover": "http://i1.example.com/a.jpg",
+      "intro": "这一期讲装配约束的三种写法。",
+      "upper": { "mid": 1001, "name": "某UP" },
+      "attr": 0,
+      "cnt_info": { "collect": 950, "play": 9677, "thumb_up": 320 },
+      "pubtime": 1715923200,
+      "duration": 849
+    },
+    {
+      "bvid": "BV1bbbbbbbb2",
+      "title": "失效的收藏条目",
+      "cover": "",
+      "intro": "",
+      "upper": { "mid": 1002, "name": "已注销" },
+      "attr": 9,
+      "cnt_info": {},
+      "pubtime": 0
+    },
+    {
+      "bvid": "BV1cccccccc3",
+      "title": "没有简介的一期",
+      "cover": "http://i1.example.com/c.jpg",
+      "intro": "",
+      "upper": { "mid": 1003, "name": "另一位UP" },
+      "attr": 0,
+      "cnt_info": { "collect": 12, "play": 300 },
+      "pubtime": 1716009600,
+      "duration": 120
+    }
+  ],
+  "has_more": false
+}

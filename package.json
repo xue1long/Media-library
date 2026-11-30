@@ -10,7 +10,9 @@
     "collect:mj": "node tools/collect-mj.mjs",
     "import:mj": "node tools/import-mj.mjs",
     "tags:audit": "node tools/tags-audit.mjs",
-    "test": "node --test test/api.test.mjs test/pools.test.mjs test/settings.test.mjs test/tag-layers.test.mjs test/tag-edit.test.mjs test/import-mj.test.mjs test/import-bili.test.mjs test/tidy.test.mjs"
+    "sync:fav": "node tools/favorites/cli.mjs",
+    "sync:xhs": "node tools/favorites/cli.mjs",
+    "test": "node --test test/api.test.mjs test/pools.test.mjs test/settings.test.mjs test/tag-layers.test.mjs test/tag-edit.test.mjs test/import-mj.test.mjs test/import-bili.test.mjs test/tidy.test.mjs test/sort.test.mjs test/favorites-sync.test.mjs"
   },
   "dependencies": {
     "js-yaml": "^4.1.1",

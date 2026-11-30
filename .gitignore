@@ -5,3 +5,4 @@ library/
 .env
 reports/
 .tmp/
+__pycache__/

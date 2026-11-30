@@ -1,0 +1,33 @@
+{
+  "_comment": "测试用假快照：形状就是采集器产出的契约，不是真实笔记（note_id 与人名皆为构造）。",
+  "capturedAt": "2026-11-30T18:00:00",
+  "board": { "id": "6940b400000000001103e85d", "title": "教程", "noteCount": 4, "hasMore": false },
+  "notes": [
+    {
+      "note_id": "OLD1",
+      "xsec_token": "tok-old",
+      "title": "平台给的标题",
+      "author": "某作者",
+      "is_video": true,
+      "cover": "https://img.example.com/old1.jpg",
+      "likes": "99",
+      "collects": "9"
+    },
+    {
+      "note_id": "NEW1",
+      "xsec_token": "tok-new1",
+      "title": "新教程一",
+      "author": "作者甲",
+      "is_video": false,
+      "cover": "https://img.example.com/new1.jpg"
+    },
+    {
+      "note_id": "NEW2",
+      "xsec_token": "",
+      "title": "新教程二（没有 token）",
+      "author": "作者乙",
+      "is_video": true,
+      "cover": ""
+    }
+  ]
+}

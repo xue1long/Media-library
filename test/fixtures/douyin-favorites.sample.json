@@ -1,0 +1,46 @@
+{
+  "_comment": "测试用假产物：形状对齐 bilibili-subtitle-fetch 的 data/douyin_favorites.json，id 与人名皆为构造。",
+  "collected_at": "2026-11-27T08:29:37.635Z",
+  "source_url": "https://www.douyin.com/user/self?showSubTab=favorite_folder",
+  "folders": {
+    "教程": {
+      "collects_id": "fake",
+      "total": 2,
+      "pages": 1,
+      "has_more": false,
+      "count": 2,
+      "items": [
+        {
+          "aweme_id": "7712429672119198601",
+          "desc": "AI提示词“荷兰角” #电影感 #创意拍摄\n第二行说明怎么复用",
+          "author": "川树拍点啥",
+          "author_sec_uid": "MS4w-fake-1",
+          "create_time": 1795689965,
+          "cover_url": "https://p3.example.com/a.jpeg",
+          "is_image": false,
+          "images_count": 0,
+          "duration_ms": 34016,
+          "digg_count": 6443,
+          "folder": "教程"
+        },
+        {
+          "aweme_id": "7709851183268350309",
+          "desc": "图文教程：三步做完口播剪辑 #剪辑工具",
+          "author": "电子红牛沙老师",
+          "author_sec_uid": "MS4w-fake-2",
+          "create_time": 1795089614,
+          "cover_url": "https://p3.example.com/b.jpeg",
+          "is_image": true,
+          "images_count": 3,
+          "duration_ms": 0,
+          "digg_count": 4620,
+          "folder": "教程"
+        }
+      ]
+    },
+    "github": {
+      "total": 0,
+      "items": []
+    }
+  }
+}
