@@ -64,6 +64,30 @@
       .map(function (o) { return o.a; });
   }
 
+  // 排序 = 字段 + 方向（方向对所有字段通用）；字段值为空（如未回填的发布时间）永远垫底。
+  var SORT_DEFAULT_DIR = { updated: 'desc', published: 'desc', created: 'desc', name: 'asc', size: 'desc', rating: 'desc' };
+
+  var SORT_GET = {
+    updated: function (a) { return parseDate(a.updatedAt); },
+    published: function (a) { return a.publishedAt ? parseDate(a.publishedAt) : null; },
+    created: function (a) { return parseDate(a.createdAt); },
+    name: function (a) { return a.title; },
+    size: function (a) { return a.bytes; },
+    rating: function (a) { return a.rating || 0; }
+  };
+
+  function sortAssets(list, field, dir) {
+    var get = SORT_GET[field] || SORT_GET.updated;
+    var sign = dir === 'asc' ? 1 : -1;
+    return list.slice().sort(function (a, b) {
+      var va = get(a), vb = get(b);
+      if (va == null || vb == null) return (va == null ? 1 : 0) - (vb == null ? 1 : 0);
+      var c = typeof va === 'string' ? va.localeCompare(vb, 'zh-Hans-CN') : (va < vb ? -1 : va > vb ? 1 : 0);
+      // 评分同分时保持旧的「最近更新在前」，其余字段同值维持原序。
+      return c ? c * sign : (field === 'rating' ? parseDate(b.updatedAt) - parseDate(a.updatedAt) : 0);
+    });
+  }
+
   function toast(msg, kind) {
     var el = document.getElementById('toast');
     var live = document.getElementById('live');
@@ -105,6 +129,8 @@
     statusPill: statusPill,
     versionList: versionList,
     relatedAssets: relatedAssets,
+    SORT_DEFAULT_DIR: SORT_DEFAULT_DIR,
+    sortAssets: sortAssets,
     toast: toast,
     copyText: copyText,
     legacyCopy: legacyCopy

@@ -1,5 +1,5 @@
 {
-  "_comment": "视频转录统一池 v4（43 个标签）。P 平台 3 / A 内容域 6 / A2 子主题 28（parent 指向域）/ D 内容形态 5 / J 无关内容 1。v4 三处修正：① 域边界写成 _priority 一句话规则；② 平台运营归网文后，子主题改名「网文·作者运营」只收作者视角；③ 增加 aliases，旧名自动归一到新名（筛选/深链/写入都先过别名表）。",
+  "_comment": "视频转录统一池 v8（59 个标签）。P 平台 3 / A 内容域 6 / A2 子主题 41（parent 指向域）/ D 内容形态 8 / J 无关内容 1。v8：AI 域细分——「提示词与工作流」1112 条拆成 提示词技巧 / Skill与工作流 / 工具教程，新增「行业与职业」（AI 科普·入门·变现），旧值删池；形态不新增「工具上新」，工具开源发布并进「工具测评」（见 ADR 0015）。",
   "name": "视频转录",
   "patterns": [],
   "_priority": [
@@ -15,7 +15,13 @@
     "平台·收益与版权": "网文·收益与版权",
     "平台·自媒体运营": "网文·作者运营",
     "网文·自媒体运营": "网文·作者运营",
-    "AI·图像视频生成": "AI·图像与视频生成"
+    "AI·图像视频生成": "AI·图像与视频生成",
+    "出镜展示": "作品展示",
+    "特效展示": "作品展示",
+    "氛围短片": "作品展示",
+    "剧情演绎": "作品展示",
+    "影视二创": "作品展示",
+    "互动回应": "作品展示"
   },
   "tags": [
     { "name": "B站",   "axis": "P", "sort_order": 10 },
@@ -43,9 +49,12 @@
     { "name": "网文·作者运营",   "axis": "A2", "parent": "网文写作", "sort_order": 294 },
 
     { "name": "AI·编程与Agent",    "axis": "A2", "parent": "AI工具与编程", "sort_order": 300 },
-    { "name": "AI·提示词与工作流", "axis": "A2", "parent": "AI工具与编程", "sort_order": 310 },
     { "name": "AI·模型与产品",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 320 },
     { "name": "AI·图像与视频生成", "axis": "A2", "parent": "AI工具与编程", "sort_order": 330 },
+    { "name": "AI·行业与职业",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 340, "added_by": "manual" },
+    { "name": "AI·提示词技巧",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 350, "added_by": "manual" },
+    { "name": "AI·Skill与工作流",   "axis": "A2", "parent": "AI工具与编程", "sort_order": 360, "added_by": "manual" },
+    { "name": "AI·工具教程",       "axis": "A2", "parent": "AI工具与编程", "sort_order": 370, "added_by": "manual" },
 
     { "name": "设计·PPT与演示",  "axis": "A2", "parent": "内容创作与设计", "sort_order": 400 },
     { "name": "设计·网页与动效", "axis": "A2", "parent": "内容创作与设计", "sort_order": 410 },
@@ -62,12 +71,25 @@
     { "name": "生活·心理与成长", "axis": "A2", "parent": "生活与娱乐", "sort_order": 800 },
     { "name": "生活·审美与穿搭", "axis": "A2", "parent": "生活与娱乐", "sort_order": 810 },
     { "name": "娱乐·影视与游戏", "axis": "A2", "parent": "生活与娱乐", "sort_order": 820 },
+    { "name": "生活·颜值妆造", "axis": "A2", "parent": "生活与娱乐", "sort_order": 830, "added_by": "llm-cluster" },
+    { "name": "娱乐·舞蹈",     "axis": "A2", "parent": "生活与娱乐", "sort_order": 832, "added_by": "llm-cluster" },
+    { "name": "娱乐·二次元",   "axis": "A2", "parent": "生活与娱乐", "sort_order": 834, "added_by": "llm-cluster" },
+    { "name": "生活·国风古装", "axis": "A2", "parent": "生活与娱乐", "sort_order": 836, "added_by": "llm-cluster" },
+    { "name": "生活·视觉艺术", "axis": "A2", "parent": "生活与娱乐", "sort_order": 838, "added_by": "llm-cluster" },
+    { "name": "生活·旅拍风景", "axis": "A2", "parent": "生活与娱乐", "sort_order": 840, "added_by": "llm-cluster" },
+    { "name": "生活·日常碎片", "axis": "A2", "parent": "生活与娱乐", "sort_order": 842, "added_by": "llm-cluster" },
+    { "name": "生活·萌宠搞笑", "axis": "A2", "parent": "生活与娱乐", "sort_order": 844, "added_by": "llm-cluster" },
+    { "name": "娱乐·音乐演出", "axis": "A2", "parent": "生活与娱乐", "sort_order": 846, "added_by": "llm-cluster" },
+    { "name": "娱乐·剧情短剧", "axis": "A2", "parent": "生活与娱乐", "sort_order": 848, "added_by": "llm-cluster" },
 
     { "name": "实操教程", "axis": "D", "sort_order": 900 },
     { "name": "案例拆解", "axis": "D", "sort_order": 910 },
     { "name": "观点经验", "axis": "D", "sort_order": 920 },
     { "name": "资讯动态", "axis": "D", "sort_order": 930 },
     { "name": "工具测评", "axis": "D", "sort_order": 940 },
+    { "name": "作品展示", "axis": "D", "sort_order": 950 },
+    { "name": "日常记录", "axis": "D", "sort_order": 960 },
+    { "name": "资源盘点", "axis": "D", "sort_order": 970 },
 
     { "name": "无关内容", "axis": "J", "sort_order": 1100 }
   ]

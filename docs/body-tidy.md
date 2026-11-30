@@ -9,7 +9,7 @@
 | `assets.body` | 导入器 / 人工编辑 | 转录原文，**整理不会覆盖它** |
 | `assets.bodyClean` | `POST /api/assets/:id/tidy` | 整理后的 Markdown，可反复重跑 |
 
-面板默认显示整理版，标题右侧给「看原文」切换；原文仍是可点击编辑的那个字段。全文检索同时搜 `body` 与 `bodyClean`（`/api/search`）。
+面板里整理版与原文并存：整理版在正文上方、默认收起，点标题展开/收起；原文仍是可点击编辑的那个字段，全文检索同时搜 `body` 与 `bodyClean`（`/api/search`）。
 
 ## 接口
 

@@ -105,13 +105,17 @@
               <input id="searchInput" type="search" placeholder="搜索标题、标签或上传者" autocomplete="off" aria-label="搜索素材">
             </label>
             <div class="toolbar-right">
-              <select class="select" id="sortSelect" aria-label="排序方式">
-                <option value="updated">最近更新</option>
-                <option value="created">最早创建</option>
-                <option value="name">名称 A–Z</option>
+              <select class="select" id="sortSelect" aria-label="排序字段">
+                <option value="updated">更新时间</option>
+                <option value="published">发布时间</option>
+                <option value="created">创建时间</option>
+                <option value="name">名称</option>
                 <option value="size">文件大小</option>
-                <option value="rating">评分从高到低</option>
+                <option value="rating">评分</option>
               </select>
+              <button class="icon-btn sort-dir" id="sortDirBtn" type="button" aria-label="降序，点击改为升序" title="降序">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+              </button>
               <div class="segmented density" role="group" aria-label="缩略图密度">
                 <button type="button" data-density="s" aria-pressed="false" aria-label="小尺寸缩略图">S</button>
                 <button type="button" data-density="m" aria-pressed="true" aria-label="中尺寸缩略图">M</button>

@@ -3,16 +3,28 @@
 // 规则版可离线全量跑；LLM 版（--source llm）等 TAG_LLM_* 配好后实现，接口已留。
 //
 // 用法：
+//   node tools/tag-bili.mjs --source llm --only-missing D --free --dry-run --dump .tmp/form-free.jsonl   # 池外自由命名，只落 dump
+//   node tools/tag-bili.mjs --apply-dump .tmp/form-apply.jsonl --write   # 按 dump 里的 form 只并 D 写库
+//   node tools/tag-bili.mjs --source llm --topics --has 作品展示 --free --dry-run --dump .tmp/topic-free.jsonl   # 题材：池外命名
+//   node tools/tag-bili.mjs --source llm --topics --has 作品展示 --write --dump .tmp/topic-snapshot.jsonl        # 题材：按池内题材重判并落库
+//   node tools/tag-bili.mjs --source llm --topics --has "AI工具与编程,AI·提示词与工作流" --replace-topic "AI·提示词与工作流" --write   # 只重判某个题材槽位
+//   node tools/tag-bili.mjs --source llm --topics --has AI工具与编程 --lacks-topic --write     # 只挑域内没有题材的素材
+//   node tools/tag-bili.mjs --source llm --only-missing D --rejudge --has "AI工具与编程,资讯动态" --write   # 形态重判（覆盖已有）
 //   node tools/tag-bili.mjs --dry-run                  # 全量只算不写，出报告
 //   node tools/tag-bili.mjs --dry-run --limit 200      # 只算前 200 条
 //   node tools/tag-bili.mjs --calib .tmp/bili-calib-labels.tsv   # 与人工定标对比
 //   node tools/tag-bili.mjs --write                    # 实写（PATCH，需服务在跑）
 //   node tools/tag-bili.mjs --source llm --write        # 后期：需 TAG_LLM_BASE_URL/API_KEY/MODEL
+//   node tools/tag-bili.mjs --source llm --only-missing D --dry-run --limit 100   # 只补形态，先看样本
+//   node tools/tag-bili.mjs --source llm --only-missing D --write --resume .tmp/form-progress.jsonl --dump .tmp/form-dump.jsonl
+//
+// `--only-missing D`：只挑没有该轴标签的素材，且**只并入该轴**（旧 P/A/A2/池外标签原样保留），
+// 供「已有域、缺形态」的补标使用；`无关内容` 按定义无形态，不参与，单独计数。
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { createPools } from '../server/pools.mjs';
+import { createPools, mergeAxisTag } from '../server/pools.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -32,7 +44,17 @@ const cfg = {
   limit: Number(opt('limit', '0')) || 0,
   offset: Number(opt('offset', '0')) || 0,
   concurrency: Number(opt('concurrency', '4')) || 4,
+  minInterval: Number(opt('min-interval', '400')) || 0,
   source: opt('source', 'rule'),
+  onlyMissing: opt('only-missing', '').toUpperCase(),
+  free: flag('free'),
+  topics: flag('topics'),
+  noVision: flag('no-vision'),
+  rejudge: flag('rejudge'),
+  replaceTopic: opt('replace-topic', ''),
+  lacksTopic: flag('lacks-topic'),
+  hasTag: opt('has', ''),
+  applyDump: opt('apply-dump', ''),
   maxTags: Number(opt('max-tags', '5')) || 5,
   calib: opt('calib', ''),
   dump: opt('dump', ''),
@@ -241,7 +263,35 @@ function coverDataUrl(row) {
   }
 }
 
-async function classifyWithLlm(row) {
+const visionEnabled = () => !flag('no-vision') && (storedProvider ? !!storedProvider.supports_vision : process.env.TAG_LLM_VISION === '1');
+
+// 全局节流：并发下也保证两次请求至少隔 min-interval（此前这份状态写在调用内，并发时等于没生效）。
+let nextAllowed = 0;
+async function postWithRetry(target, opts) {
+  const now = Date.now();
+  const wait = Math.max(0, nextAllowed - now);
+  nextAllowed = Math.max(now, nextAllowed) + cfg.minInterval;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+  let last = null;
+  const waits = [3000, 8000, 15000, 30000, 45000];
+  for (let attempt = 0; attempt < waits.length + 1; attempt++) {
+    try {
+      last = await fetch(target, opts);
+    } catch (err) {
+      // 网络异常（ECONNRESET 等）也当可重试处理，别让一次抖动掀掉整批
+      last = null;
+      if (attempt >= waits.length) return null;
+      await new Promise((r) => setTimeout(r, waits[attempt]));
+      continue;
+    }
+    if (last.status !== 429 && last.status < 500) return last;
+    if (attempt < waits.length) await new Promise((r) => setTimeout(r, waits[attempt]));
+  }
+  return last;
+}
+
+/** 一次对话 → 模型输出的原始文本；失败返回 null（原因已打印）。 */
+async function chatText(row, systemText, promptText, cover) {
   const base = storedProvider ? storedProvider.base_url : process.env.TAG_LLM_BASE_URL;
   const key = storedProvider ? storedProvider.api_key : process.env.TAG_LLM_API_KEY;
   const model = storedProvider ? storedProvider.model : process.env.TAG_LLM_MODEL;
@@ -249,15 +299,8 @@ async function classifyWithLlm(row) {
     console.error('缺少 LLM 配置：设置页里没有默认提供商，也没有 TAG_LLM_BASE_URL / TAG_LLM_API_KEY / TAG_LLM_MODEL');
     return null;
   }
-  const withVision = storedProvider ? !!storedProvider.supports_vision : process.env.TAG_LLM_VISION === '1';
   const api = storedProvider ? (storedProvider.api || 'openai-completions') : 'openai-completions';
   const chatPath = storedProvider ? (storedProvider.chat_path || '') : '';
-  const allowed = pool.entries.filter((e) => e.axis && e.axis !== 'J' && e.axis !== 'P').map((e) => e.name);
-  const text = '标题：' + row.title + '\n摘要：' + clean(row.desc);
-  const promptText = '可选标签（只能从这里选）：' + allowed.join('、') + '\n\n' + text +
-    '\n\n封面图只用来补全标题/摘要拿不准的内容，不要根据封面猜风格。';
-  const systemText = SYSTEM_PROMPT;
-  const cover = withVision ? coverDataUrl(row) : '';
   const root = base.replace(/\/$/, '');
   // OpenCode Go 之类网关要求带会话头，否则 400 MissingSessionID；对普通 OpenAI 兼容端点无副作用。
   const commonHeaders = {
@@ -265,35 +308,8 @@ async function classifyWithLlm(row) {
     'User-Agent': 'atlas-library/1.0',
     'x-opencode-session': 'atlas-' + row.id
   };
-
   let res;
   let url;
-  // 上游限流（429）或 5xx 时退避重试；4xx（除 429）直接失败。
-  // 同时按 min-interval 全局节流，避免并发把网关打爆。
-  let nextAllowed = 0;
-  async function postWithRetry(target, opts) {
-    const gap = Number(opt('min-interval', '400')) || 0;
-    const now = Date.now();
-    const wait = Math.max(0, nextAllowed - now);
-    nextAllowed = Math.max(now, nextAllowed) + gap;
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    let last = null;
-    const waits = [3000, 8000, 15000, 30000, 45000];
-    for (let attempt = 0; attempt < waits.length + 1; attempt++) {
-      try {
-        last = await fetch(target, opts);
-      } catch (err) {
-        // 网络异常（ECONNRESET 等）也当可重试处理，别让一次抖动掀掉整批
-        last = null;
-        if (attempt >= waits.length) return null;
-        await new Promise((r) => setTimeout(r, waits[attempt]));
-        continue;
-      }
-      if (last.status !== 429 && last.status < 500) return last;
-      if (attempt < waits.length) await new Promise((r) => setTimeout(r, waits[attempt]));
-    }
-    return last;
-  }
   if (api === 'anthropic-messages') {
     // Anthropic Messages：图片用 base64 source，鉴权头是 x-api-key
     const content = [{ type: 'text', text: promptText }];
@@ -330,10 +346,28 @@ async function classifyWithLlm(row) {
     return null;
   }
   const data = await res.json();
-  const raw = api === 'anthropic-messages'
+  return api === 'anthropic-messages'
     ? (Array.isArray(data.content) ? (data.content.find((c) => c.type === 'text') || {}).text : '')
     : (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content);
-  const parsed = JSON.parse(String(raw || '{}'));
+}
+
+/** 模型输出 → JSON 对象；容忍 ```json 包裹，解析失败返回 null。 */
+function parseJson(raw) {
+  try {
+    return JSON.parse(String(raw || '').replace(/```(?:json)?/gi, '').trim() || '{}');
+  } catch {
+    return null;
+  }
+}
+
+async function classifyWithLlm(row) {
+  const allowed = pool.entries.filter((e) => e.axis && e.axis !== 'J' && e.axis !== 'P').map((e) => e.name);
+  const promptText = '可选标签（只能从这里选）：' + allowed.join('、') + '\n\n标题：' + row.title +
+    '\n摘要：' + clean(row.desc) + '\n\n封面图只用来补全标题/摘要拿不准的内容，不要根据封面猜风格。';
+  const raw = await chatText(row, SYSTEM_PROMPT, promptText, visionEnabled() ? coverDataUrl(row) : '');
+  if (raw == null) return null;
+  const parsed = parseJson(raw);
+  if (!parsed) return null;
   let picked = (parsed.tags || []).filter((t) => byName.has(t)).slice(0, cfg.maxTags);
   // 平台来自来源，权威：不信模型的平台选择，统一按 origin 注入。
   const platformTag = platformTagOf(row);
@@ -352,6 +386,150 @@ async function classifyWithLlm(row) {
   });
   const subs = kept.filter((t) => (byName.get(t) || {}).axis === 'A2');
   return { tags: kept, domain: dom, subs, form: '' };
+}
+
+/* ── 只补内容形态（--only-missing D）────────────────────────────── */
+const FORM_SET = new Set(pool.entries.filter((e) => e.axis === 'D').map((e) => e.name));
+const FORM_HINTS = {
+  '实操教程': '手把手教做法、步骤、保姆级、从 0 到 1、演示操作过程',
+  '案例拆解': '拆解/复盘某个具体案例、拆书、精读、剖析一篇作品或一个项目',
+  '观点经验': '作者表达看法、心得、避坑、经验总结、评价好坏，既没有步骤也没有被剖析的案例',
+  '资讯动态': '发布/上线/更新/官宣/新闻/榜单/新功能速报',
+  '工具测评': '对某个工具或产品做实测、对比、横评、上手体验'
+};
+
+const formPromptLines = (set) => {
+  const known = Object.keys(FORM_HINTS).filter((n) => set.has(n));
+  const extra = [...set].filter((n) => !FORM_HINTS[n]);
+  return [
+    ...known.map((n) => n + '=' + FORM_HINTS[n] + '；'),
+    // 池里后来补进 D 轴的形态：提示词不能只说 5 个，否则模型永远选不到新词。
+    extra.length ? '池里另有这些既有形态，语义吻合就选它们：' + extra.join('、') + '；' : ''
+  ].filter(Boolean);
+};
+
+const FORM_SYSTEM_PROMPT = [
+  '你是中文视频内容的「内容形态」分类器。只输出 JSON：{"form":"标签名"}，不要解释、不要代码块。',
+  '从下面这些里选 1 个：',
+  ...formPromptLines(FORM_SET),
+  '判定顺序（先命中先定）：标题或正文在教方法/给步骤（如何、怎么、教你、技巧、方法、步骤、保姆级）→ 实操教程；',
+  '有具体被剖析的作品、项目或账号 → 案例拆解；新品发布/上线/更新/榜单 → 资讯动态；在测某个工具或产品 → 工具测评；',
+  '只是作者在讲自己的看法、经验、避坑、好坏评价 → 观点经验；',
+  '某个工具/软件/技能的开源或发布 → 工具测评（用户看到它是为了去找它怎么用），其它新闻、榜单、官宣 → 资讯动态；',
+  '纯画面作品展示（cos、舞蹈、剪辑作品、AI 画面）→ 作品展示；日常生活记录（vlog、随手拍）→ 日常记录。',
+  '判不出就输出 {"form":""}，不要猜。只能输出一个形态。'
+].join('\n');
+
+/** 池外命名：不限定词表，给这批「五种形态都不合适」的素材命名一个可复用的新形态。 */
+const usedFree = [];
+const FREE_FORM_SYSTEM_PROMPT = [
+  '你是中文短视频内容的「内容形态」命名器。只输出 JSON：{"form":"形态名"}，不要解释、不要代码块。',
+  '这些素材都不属于「教程/拆解/观点/资讯/测评」，你要给它们命名一个更准确的形态。',
+  '要求：',
+  '1) 形态名 2–6 个汉字，是能复用到成百上千条素材的类别，不是这条视频的标题摘要；',
+  '2) 描述「这条内容以什么方式呈现」，不是它讲什么题材（cos、舞蹈、穿搭、萌宠是题材，不是形态）；',
+  '3) 优先复用下面已经用过的形态名；语义与既有形态之一相同的，直接用既有名字；',
+  '4) 实在归不了类（纯画面、无信息标题、已失效）→ {"form":""}。',
+  '已用过的形态名：{USED}'
+].join('\n');
+
+async function classifyFormWithLlm(row) {
+  const old = JSON.parse(row.tags || '[]');
+  const domain = old.find((t) => (byName.get(t) || {}).axis === 'A') || '';
+  const parts = ['内容域：' + (domain || '(未知)'), '标题：' + row.title, '摘要：' + clean(row.desc)];
+  if (row.bodyExcerpt) parts.push('正文节选：' + row.bodyExcerpt);
+  const systemText = cfg.free
+    ? FREE_FORM_SYSTEM_PROMPT.replace('{USED}', usedFree.slice(-40).join('、') || '(暂无)')
+    : FORM_SYSTEM_PROMPT;
+  const raw = await chatText(row, systemText, parts.join('\n'), visionEnabled() ? coverDataUrl(row) : '');
+  if (raw == null) return null;
+  const parsed = parseJson(raw);
+  if (!parsed) return null;
+  let form = String(parsed.form || (Array.isArray(parsed.tags) ? parsed.tags[0] : '') || '').trim();
+  if (cfg.free) {
+    // 自由命名只落 dump，不写库：新词先聚类、再决定入不入池（否则池会被一次性污染）。
+    form = form.slice(0, 6);
+    if (form && !usedFree.includes(form)) usedFree.push(form);
+    return { id: row.id, title: row.title.slice(0, 50), old, tags: old, domain, subs: [], form };
+  }
+  if (form && !FORM_SET.has(form)) form = ''; // 模型自造名 → 当判不出，绝不写池外标签
+  // 只并 D：P/A/A2/池外标签原样保留；判不出则整组不动。
+  const tags = mergeAxisTag(pool, old, 'D', form);
+  return { id: row.id, title: row.title.slice(0, 50), old, tags, domain, subs: [], form };
+}
+
+/* ── 题材（A2 子主题）通道：--topics ───────────────────────────── */
+const TOPIC_SYSTEM_PROMPT = [
+  '你是中文视频内容的「题材」标注器。只输出 JSON：{"topics":["题材名"]}，不要解释、不要代码块。',
+  '内容域：{DOMAIN}',
+  '可选题材（只能从这里选）：{ALLOWED}',
+  '选 1–2 个最贴近的题材；题材必须属于该内容域；判不出就输出 {"topics":[]}，不要猜。'
+].join('\n');
+
+/** 容易混的题材给一句判据；没列出的题材只给名字。 */
+const TOPIC_HINTS = {
+  'AI·提示词技巧': '怎么写好提示词：prompt 写法、模板、提问技巧、提示词改写',
+  'AI·Skill与工作流': '做可复用的产物：Skill、插件、自动化流程、agent 工作流、MCP 搭建',
+  'AI·工具教程': '教怎么用某个 AI 软件/工具：Claude Code、某 AI 应用、某网站的操作步骤',
+  'AI·编程与Agent': '写代码、写 agent、调用模型 API、开源项目',
+  'AI·图像与视频生成': '生图、生视频、换图、数字人、图生视频',
+  'AI·模型与产品': '某个模型/产品的评测、发布会、能力对比',
+  'AI·行业与职业': '谈 AI 这个行业/这件事本身：AI 科普、AI 入门、AI 与职业、AI 变现、AI 对行业的影响'
+};
+
+/** 池外命名：先发现「这批素材到底在讲什么」，再决定要不要进池。 */
+const FREE_TOPIC_SYSTEM_PROMPT = [
+  '你是中文视频内容的「题材」命名器。只输出 JSON：{"topics":["题材名"]}，不要解释、不要代码块。',
+  '这批素材的形态都是「作品展示」，内容域是 {DOMAIN}。',
+  '要求：',
+  '1) 题材名 2–6 个汉字，是能复用到成百上千条素材的类别（如 舞蹈、萌宠、穿搭、旅拍风景、搞笑玩梗），不是这条视频的标题摘要；',
+  '2) 描述「它讲的是什么」（对象），不是「以什么方式呈现」（那是形态，已经标好了）；',
+  '3) 优先复用已用过的题材名；',
+  '4) 1–2 个；归不了类 → {"topics":[]}。',
+  '已用过的题材名：{USED}'
+].join('\n');
+
+const usedTopics = [];
+
+async function classifyTopicsWithLlm(row) {
+  const old = JSON.parse(row.tags || '[]');
+  const domain = old.find((t) => (byName.get(t) || {}).axis === 'A') || '';
+  const allowed = pool.entries.filter((e) => e.axis === 'A2' && e.parent === domain && e.name !== cfg.replaceTopic);
+  const shortToFull = new Map(allowed.map((e) => [e.label || e.name.split('·').pop(), e.name]));
+  const parts = ['标题：' + row.title, '摘要：' + clean(row.desc)];
+  if (row.bodyExcerpt) parts.push('正文节选：' + row.bodyExcerpt);
+  const allowedText = [...shortToFull.keys()].map((n) => (TOPIC_HINTS[n] ? n + '=' + TOPIC_HINTS[n] : n)).join('、') || '(无)';
+  const systemText = cfg.free
+    ? FREE_TOPIC_SYSTEM_PROMPT.replace('{DOMAIN}', domain || '(未知)')
+      .replace('{USED}', usedTopics.slice(-40).join('、') || '(暂无)')
+    : TOPIC_SYSTEM_PROMPT.replace('{DOMAIN}', domain || '(未知)')
+      .replace('{ALLOWED}', allowedText);
+  const raw = await chatText(row, systemText, parts.join('\n'), visionEnabled() ? coverDataUrl(row) : '');
+  if (raw == null) return null;
+  const parsed = parseJson(raw);
+  if (!parsed) return null;
+  const got = (Array.isArray(parsed.topics) ? parsed.topics : []).map((t) => String(t || '').trim()).filter(Boolean);
+  if (cfg.free) {
+    const named = [...new Set(got)].slice(0, 2);
+    for (const n of named) if (!usedTopics.includes(n)) usedTopics.push(n);
+    return { id: row.id, title: row.title.slice(0, 50), old, tags: old, domain, subs: named, form: '', topics: named };
+  }
+  const picked = [];
+  for (const t of got) {
+    // 短名 → 全名；模型偶尔直接给全名，也要校验 parent 属于本域（跨域题材一律丢弃）。
+    const full = shortToFull.get(t) || ((byName.get(t) || {}).parent === domain ? t : '');
+    if (full && !picked.includes(full)) picked.push(full);
+    if (picked.length >= 2) break;
+  }
+  const tags = cfg.replaceTopic ? replaceTopicSlot(old, picked, cfg.replaceTopic) : [...old.filter((t) => (byName.get(t) || {}).axis !== 'A2'), ...picked];
+  return { id: row.id, title: row.title.slice(0, 50), old, tags, domain, subs: picked, form: '', topics: picked };
+}
+
+/** 只重判某个题材槽位：别的题材原样保留，只把被换掉的那个替换/删掉。 */
+function replaceTopicSlot(old, picked, slot) {
+  const keep = old.filter((t) => (byName.get(t) || {}).axis === 'A2' && t !== slot);
+  const merged = [...new Set([...keep, ...picked])].slice(0, 2);
+  return [...old.filter((t) => (byName.get(t) || {}).axis !== 'A2'), ...merged];
 }
 
 /* ── 主流程 ─────────────────────────────────────────────────────── */
@@ -417,8 +595,63 @@ if (opt('fix')) {
   process.exit(0);
 }
 
+/* ── 按 dump 落库：每行 {id, form}，只并 D ─────────────────────── */
+if (cfg.applyDump) {
+  const file = cfg.applyDump;
+  if (!fs.existsSync(file)) {
+    console.error('dump 不存在：' + file);
+    process.exit(1);
+  }
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const db2 = new DatabaseSync(dbFile, { readOnly: true });
+  const pick = db2.prepare('SELECT id,title,tags FROM assets WHERE id=?');
+  const snapshot = [];
+  const changedDump = [];
+  let applied = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let i = 0; i < lines.length; i += 40) {
+    for (const row of lines.slice(i, i + 40)) {
+      const form = String(row.form || '').trim();
+      const cur = pick.get(row.id);
+      if (!form || !FORM_SET.has(form) || !cur) { skipped += 1; continue; }
+      const old = JSON.parse(cur.tags || '[]');
+      const tags = mergeAxisTag(pool, old, 'D', form);
+      if (tags.slice().sort().join('|') === old.slice().sort().join('|')) { skipped += 1; continue; }
+      if (cfg.dryRun) {
+        applied += 1;
+        changedDump.push({ id: cur.id, title: cur.title, old, tags, form });
+        continue;
+      }
+      try {
+        const res = await fetch(BASE + '/api/assets/' + encodeURIComponent(cur.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tags }),
+        });
+        if (!res.ok) { failed += 1; console.error('写入失败 ' + cur.id + '：HTTP ' + res.status); continue; }
+        snapshot.push({ id: cur.id, title: cur.title, old });
+        changedDump.push({ id: cur.id, title: cur.title, old, tags, form });
+        applied += 1;
+      } catch (err) {
+        failed += 1;
+        console.error('写入失败 ' + cur.id + '：' + (err && err.message));
+      }
+    }
+    if (!cfg.dryRun) console.log('applied ' + applied + '/' + Math.min(i + 40, lines.length));
+  }
+  db2.close();
+  const snapFile = opt('snapshot', path.join(ROOT, '.tmp', 'form-apply-snapshot-' + new Date().toISOString().slice(0, 10) + '.jsonl'));
+  if (!cfg.dryRun && snapshot.length) fs.writeFileSync(snapFile, snapshot.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  if (cfg.dump) fs.writeFileSync(cfg.dump, changedDump.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  console.log('apply-dump：已并入 ' + applied + ' 条、跳过 ' + skipped + ' 条、失败 ' + failed + ' 条' + (cfg.dryRun ? '（dry-run）' : '；快照 ' + snapFile));
+  await new Promise((r) => setTimeout(r, 150));
+  process.exit(0);
+}
+
 const db = new DatabaseSync(dbFile, { readOnly: true });
-let rows = db.prepare("SELECT id,title,desc,origin,tags,importBatch FROM assets WHERE deletedAt IS NULL AND collection='视频转录' ORDER BY id").all();
+let rows = db.prepare("SELECT id,title,desc,origin,tags,importBatch,substr(coalesce(body,''),1,1200) AS bodyExcerpt FROM assets WHERE deletedAt IS NULL AND collection='视频转录' ORDER BY id").all();
 // LLM 配置：设置页（SQLite meta）优先，环境变量兜底。设置页的 key 不回传浏览器，但本地工具直接读库。
 let storedProvider = null;
 try {
@@ -438,11 +671,46 @@ if (onlyIds.length) {
 // 只打某一批导入的（增量导入后补标签用）。
 const wantBatch = opt('batch', '');
 if (wantBatch) rows = rows.filter((r) => r.importBatch === wantBatch);
+// 只补某一轴：挑没有该轴标签的素材；`无关内容` 按定义没有形态，不参与，单独计数。
+let skippedJunk = 0;
+if (cfg.onlyMissing) {
+  const before = rows.length;
+  const axisOf = (t) => (byName.get(t) || {}).axis;
+  if (cfg.rejudge) {
+    // 形态重判：不要求「缺该轴」，直接对选中的素材重判（其它轴标签原样保留）。
+    rows = rows.filter((r) => !JSON.parse(r.tags || '[]').includes('无关内容'));
+    console.log('重判 ' + cfg.onlyMissing + ' 轴：' + rows.length + ' 条（原 ' + before + '）；无关内容 ' + skippedJunk + ' 条不参与');
+  } else {
+    rows = rows.filter((r) => {
+      const tags = JSON.parse(r.tags || '[]');
+      if (tags.includes('无关内容')) { skippedJunk += 1; return false; }
+      return !tags.some((t) => axisOf(t) === cfg.onlyMissing);
+    });
+    console.log('只补 ' + cfg.onlyMissing + ' 轴：待补 ' + rows.length + ' 条；已有该轴 ' +
+      (before - rows.length - skippedJunk) + ' 条、无关内容 ' + skippedJunk + ' 条不参与');
+  }
+}
+// 只挑域内没有任何题材的素材。
+if (cfg.lacksTopic) {
+  const before = rows.length;
+  rows = rows.filter((r) => !JSON.parse(r.tags || '[]').some((t) => (byName.get(t) || {}).axis === 'A2'));
+  console.log('只挑没有题材的：' + rows.length + ' 条（原 ' + before + '）');
+}
+// 只挑带某个标签的素材（题材补标按形态挑，例如 --has 作品展示,生活与娱乐）。
+if (cfg.hasTag) {
+  const before = rows.length;
+  const want = cfg.hasTag.split(',').map((s) => s.trim()).filter(Boolean);
+  rows = rows.filter((r) => { const t = JSON.parse(r.tags || '[]'); return want.every((w) => t.includes(w)); });
+  console.log('只挑带「' + want.join(' + ') + '」的：' + rows.length + ' 条（原 ' + before + '）');
+}
 if (cfg.offset) rows = rows.slice(cfg.offset);
 if (cfg.limit) rows = rows.slice(0, cfg.limit);
 
 async function processOne(row) {
-  const r = cfg.source === 'llm' ? await classifyWithLlm(row) : classifyRow(row);
+  const r = cfg.source !== 'llm' ? classifyRow(row)
+    : cfg.topics ? await classifyTopicsWithLlm(row)
+    : cfg.onlyMissing === 'D' ? await classifyFormWithLlm(row)
+    : await classifyWithLlm(row);
   if (!r) return null;
   return { id: row.id, title: row.title.slice(0, 50), old: JSON.parse(row.tags || '[]'), ...r };
 }
@@ -502,6 +770,11 @@ const dist = {};
 for (const r of results) for (const t of r.tags) dist[t] = (dist[t] || 0) + 1;
 const domainCounts = {};
 for (const r of results) domainCounts[r.domain || '(无)'] = (domainCounts[r.domain || '(无)'] || 0) + 1;
+// 只补形态时最关心：模型给了什么、判不出的有多少。
+const formCounts = {};
+for (const r of results) formCounts[r.form || '(判不出)'] = (formCounts[r.form || '(判不出)'] || 0) + 1;
+const topicCounts = {};
+for (const r of results) for (const t of r.topics || []) topicCounts[t] = (topicCounts[t] || 0) + 1;
 
 let calib = null;
 if (cfg.calib && fs.existsSync(cfg.calib)) {
@@ -548,9 +821,13 @@ if (cfg.calib && fs.existsSync(cfg.calib)) {
 const report = {
   generatedAt: new Date().toISOString(),
   source: cfg.source,
+  onlyMissing: cfg.onlyMissing || null,
+  skippedJunk,
   total: results.length,
   changed: changed.length,
   domainCounts,
+  formCounts,
+  topicCounts,
   dist: Object.entries(dist).sort((a, b) => b[1] - a[1]),
   calib,
   sample: results.slice(0, 10).map((r) => ({ title: r.title, old: r.old, next: r.tags })),
@@ -558,17 +835,20 @@ const report = {
 fs.mkdirSync(path.dirname(cfg.out), { recursive: true });
 fs.writeFileSync(cfg.out, JSON.stringify(report, null, 2), 'utf8');
 if (cfg.dump) {
-  const lines = results.map((r) => JSON.stringify({ id: r.id, title: r.title, domain: r.domain, subs: r.subs, form: r.form, tags: r.tags, old: r.old }));
+  const lines = results.map((r) => JSON.stringify({ id: r.id, title: r.title, domain: r.domain, subs: r.subs, form: r.form, topics: r.topics, tags: r.tags, old: r.old }));
   fs.writeFileSync(cfg.dump, lines.join('\n'), 'utf8');
 }
 console.log('total=' + results.length + ' changed=' + changed.length + ' -> ' + cfg.out);
 console.log('domain:', JSON.stringify(domainCounts));
+if (cfg.onlyMissing) console.log('form:', JSON.stringify(formCounts));
+if (cfg.topics) console.log('topics:', JSON.stringify(Object.entries(topicCounts).sort((a, b) => b[1] - a[1])));
 if (calib) console.log('calib:', JSON.stringify(calib));
 
 if (!cfg.dryRun) {
   let writeFailed = 0;
-  for (let i = 0; i < results.length; i += 40) {
-    const batch = results.slice(i, i + 40);
+  // 只写有变化的：判不出的条目写回原值只是白跑一趟 PATCH。
+  for (let i = 0; i < changed.length; i += 40) {
+    const batch = changed.slice(i, i + 40);
     for (const r of batch) {
       try {
         const res = await fetch(BASE + '/api/assets/' + encodeURIComponent(r.id), {
@@ -582,7 +862,7 @@ if (!cfg.dryRun) {
         console.error('写入失败 ' + r.id + '：' + (err && err.message));
       }
     }
-    console.log('written ' + Math.min(i + 40, results.length) + '/' + results.length);
+    console.log('written ' + Math.min(i + 40, changed.length) + '/' + changed.length);
   }
   if (writeFailed) console.log('写入失败合计 ' + writeFailed + ' 条（可用 --resume 重跑补齐）');
 }

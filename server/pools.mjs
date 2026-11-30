@@ -20,6 +20,17 @@ export function normalizeTags(list) {
   return out.slice(0, MAX_TAGS_PER_ASSET);
 }
 
+/**
+ * 只并一个轴的标签：其它轴原样保留，摘掉该轴旧值后只加新值。
+ * name 为空（判不出）→ 原样返回，调用方据此判断「没有变化」。
+ */
+export function mergeAxisTag(pool, tags, axis, name) {
+  const list = Array.isArray(tags) ? tags : [];
+  if (!name) return list.slice();
+  const axisOf = (t) => (pool && pool.byName.get(t) ? pool.byName.get(t).axis : '');
+  return [...list.filter((t) => axisOf(t) !== axis), name];
+}
+
 function readJson(file, fallback) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));

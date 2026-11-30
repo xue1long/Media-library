@@ -35,7 +35,7 @@
 
   var STATUS_LABEL = { ready: '已就绪', 'index-only': '仅索引', processing: '转码中', error: '预览失败' };
   var VIEW_LABEL = { grid: '卡片视图', auto: '自适应视图', list: '列表视图' };
-  var SORT_LABEL = { updated: '最近更新', created: '最早创建', name: '名称 A–Z', size: '文件大小', rating: '评分从高到低' };
+  var SORT_LABEL = { updated: '更新时间', published: '发布时间', created: '创建时间', name: '名称', size: '文件大小', rating: '评分' };
   var SMART_KEY = 'atlas:smart:v1';
   var COLUMNS_KEY = 'atlas:listColumns';
 
@@ -78,12 +78,13 @@
     color: null,
     q: '',
     sort: 'updated',
+    sortDir: 'desc',
     view: 'grid',
     density: 'm',
     columns: DEFAULT_COLUMNS.slice(),
     filters: { fav: false, status: null },
     selected: {},
-    bodyView: null,
+    tidyOpen: false,
     openId: null,
     pendingFiles: [],
     collectionsExpanded: false,
@@ -100,6 +101,7 @@
     crumb: $('#crumbCurrent'),
     search: $('#searchInput'),
     sort: $('#sortSelect'),
+    sortDir: $('#sortDirBtn'),
     viewGrid: $('#viewGrid'),
     viewAuto: $('#viewAuto'),
     viewList: $('#viewList'),
@@ -424,16 +426,7 @@
   }
 
   function sortList(list) {
-    var out = list.slice();
-    if (state.sort === 'updated') out.sort(function (a, b) { return parseDate(b.updatedAt) - parseDate(a.updatedAt); });
-    else if (state.sort === 'created') out.sort(function (a, b) { return parseDate(a.createdAt) - parseDate(b.createdAt); });
-    else if (state.sort === 'name') out.sort(function (a, b) { return a.title.localeCompare(b.title, 'zh-Hans-CN'); });
-    else if (state.sort === 'size') out.sort(function (a, b) { return b.bytes - a.bytes; });
-    else if (state.sort === 'rating') out.sort(function (a, b) {
-      // 评分高的在前，同分按最近更新；未评分（0）垫底。
-      return (b.rating || 0) - (a.rating || 0) || parseDate(b.updatedAt) - parseDate(a.updatedAt);
-    });
-    return out;
+    return V.sortAssets(list, state.sort, state.sortDir);
   }
 
   function typeMeta(a) {
@@ -494,6 +487,7 @@
       color: state.color,
       q: state.q,
       sort: state.sort,
+      dir: state.sortDir,
       filters: { fav: !!state.filters.fav, status: state.filters.status || null }
     };
   }
@@ -529,6 +523,7 @@
     state.color = q.color || null;
     state.q = q.q || '';
     state.sort = q.sort || 'updated';
+    state.sortDir = q.dir || V.SORT_DEFAULT_DIR[state.sort] || 'desc';
     state.filters = { fav: !!(q.filters && q.filters.fav), status: (q.filters && q.filters.status) || null };
     state.smartId = folder.id;
     els.search.value = state.q;
@@ -967,7 +962,7 @@
     var list = sortList(base.filter(function (a) { return state.type === 'all' || a.type === state.type; }));
     // 一次最多渲染 PAGE 张卡片：两万多条一次性插进 DOM 会直接把页面卡死。
     var sig = [state.scope, state.type, state.collection, state.tags.join(','),
-      state.noTag.A ? 'nA' : '', state.noTag.D ? 'nD' : '', state.color, state.q, state.sort, state.smartId, state.view].join('|');
+      state.noTag.A ? 'nA' : '', state.noTag.D ? 'nD' : '', state.color, state.q, state.sort, state.sortDir, state.smartId, state.view].join('|');
     if (sig !== state.limitSig) { state.limitSig = sig; state.limit = PAGE; }
     var shown = list.slice(0, state.limit);
     els.results.setAttribute('data-density', state.density);
@@ -980,6 +975,9 @@
     els.colWrap.hidden = state.view !== 'list';
     if (state.view !== 'list') { els.colPop.hidden = true; els.colBtn.setAttribute('aria-expanded', 'false'); }
     els.sort.value = state.sort;
+    els.sortDir.classList.toggle('is-asc', state.sortDir === 'asc');
+    els.sortDir.setAttribute('aria-label', state.sortDir === 'asc' ? '升序，点击改为降序' : '降序，点击改为升序');
+    els.sortDir.title = state.sortDir === 'asc' ? '升序' : '降序';
     els.densityBtns.forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-density') === state.density ? 'true' : 'false');
     });
@@ -998,7 +996,7 @@
       ? '<span>已显示 <span class="num">' + shown.length + '</span> / <span class="num">' + base.length + '</span> 项</span>' +
         (shown.length < list.length
           ? '<button class="btn btn-secondary btn-sm" id="loadMore" type="button">显示更多（还有 ' + (list.length - shown.length) + ' 项）</button>'
-          : '<span>按' + SORT_LABEL[state.sort] + '排序 · ' + VIEW_LABEL[state.view] + '</span>')
+          : '<span>按' + SORT_LABEL[state.sort] + (state.sortDir === 'asc' ? ' · 升序' : ' · 降序') + '排序 · ' + VIEW_LABEL[state.view] + '</span>')
       : '<span>当前范围没有素材</span><span></span>';
 
     renderSelection();
@@ -1186,20 +1184,58 @@
       (frames.length > 1 ? frameStripHTML(a, frames, idx) : '');
   }
 
+  // 切帧只重画媒体块，左栏的描述/提示词/正文不受影响。
   function paintPreview(a) {
     var host = els.drawerBody.querySelector('.drawer-preview');
     if (!host) return;
-    host.classList.toggle('is-tall', previewRatio(a) < 0.8);
     host.innerHTML = previewHTML(a);
-    host.scrollTop = 0;
   }
 
   function drawerHTML(a) {
     var on = S.isFavorite(a.id);
     var inTrash = S.isTrash(a.id);
     var colorKey = D.colorOf(a);
-    var tall = previewRatio(a) < 0.8;
-    var html = '<div class="drawer-preview' + (tall ? ' is-tall' : '') + '">' + previewHTML(a) + '</div>' +
+
+    // 描述、提示词、正文跟封面走：左栏一列到底，右栏只留元数据一类。
+    var text = '<div class="drawer-side">';
+    text += '<section><div class="sec-title"><span>描述</span><span class="editable-hint">点击编辑</span></div>' +
+      '<p class="note editable" data-edit="desc" role="button" tabindex="0" aria-label="编辑描述">' + (a.desc ? esc(a.desc) : '<span class="is-empty">补充一句说明，方便以后检索</span>') + '</p></section>';
+
+    if (a.prompt) {
+      text += '<section><div class="sec-title"><span>提示词</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-prompt">复制</button></div>' +
+        '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
+    }
+
+    // 整理版：和正文并存的另一版，默认收起，点标题展开。
+    if (a.bodyClean) {
+      var tidyOpen = !!state.tidyOpen;
+      text += '<section><div class="sec-title">' +
+        '<button class="sec-toggle" type="button" data-action="toggle-tidy" aria-expanded="' + tidyOpen + '">' +
+          '<span aria-hidden="true">' + (tidyOpen ? '▾' : '▸') + '</span>' +
+          '<span>整理版</span>' +
+          '<span class="sec-count">' + a.bodyClean.length + ' 字</span>' +
+        '</button>' +
+        '<span class="sec-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-tidy">复制</button></span>' +
+        '</div>' +
+        (tidyOpen ? '<pre class="prompt-block body-block">' + esc(a.bodyClean) + '</pre>' : '') +
+        '</section>';
+    }
+
+    // 正文：原文才是可编辑、可检索的那个字段。
+    text += '<section><div class="sec-title"><span>正文</span>' +
+      '<span class="sec-actions">' +
+        (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button>' : '') +
+        (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="tidy-body">' + (a.bodyClean ? '重新整理' : 'LLM 整理') + '</button>' : '') +
+      '</span></div>' +
+      (a.body
+        ? '<pre class="prompt-block body-block editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' + esc(a.body) + '</pre>'
+        : '<p class="note editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' +
+          '<span class="is-empty">粘贴转录或正文，便于全文检索</span></p>') +
+      '</section>';
+    text += '</div>';
+
+    var html = '<div class="drawer-left"><div class="drawer-preview">' + previewHTML(a) + '</div>' + text + '</div>' +
       '<div class="drawer-info">';
     html += '<div class="drawer-actions">' +
       '<button class="btn btn-primary btn-sm" type="button" data-action="download">下载原文件</button>' +
@@ -1240,33 +1276,6 @@
         '<dt>来源</dt><dd class="editable" data-edit="source" role="button" tabindex="0" aria-label="修改来源">' + sourceHTML(a.source) + '</dd>' +
       '</dl></section>';
 
-    html += '<section><div class="sec-title"><span>描述</span><span class="editable-hint">点击编辑</span></div>' +
-      '<p class="note editable" data-edit="desc" role="button" tabindex="0" aria-label="编辑描述">' + (a.desc ? esc(a.desc) : '<span class="is-empty">补充一句说明，方便以后检索</span>') + '</p></section>';
-
-    if (a.prompt) {
-      html += '<section><div class="sec-title"><span>提示词</span>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-prompt">复制</button></div>' +
-        '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
-    }
-
-    // 正文：有整理版时默认显示整理版，可切回原文（原文才是可编辑的字段）。
-    var hasClean = !!a.bodyClean;
-    var showClean = hasClean && state.bodyView !== 'raw';
-    var shownBody = showClean ? a.bodyClean : (a.body || '');
-    html += '<section><div class="sec-title"><span>正文' + (showClean ? ' · 整理版' : '') + '</span>' +
-      '<span class="sec-actions">' +
-        (hasClean ? '<button class="btn btn-ghost btn-sm" type="button" data-action="toggle-body-view">' + (showClean ? '看原文' : '看整理版') + '</button>' : '') +
-        (shownBody ? '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button>' : '') +
-        (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="tidy-body">' + (hasClean ? '重新整理' : 'LLM 整理') + '</button>' : '') +
-      '</span></div>' +
-      (showClean
-        ? '<pre class="prompt-block body-block">' + esc(a.bodyClean) + '</pre>'
-        : (a.body
-          ? '<pre class="prompt-block body-block editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' + esc(a.body) + '</pre>'
-          : '<p class="note editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' +
-            '<span class="is-empty">粘贴转录或正文，便于全文检索</span></p>')) +
-      '</section>';
-
     html += '<section><div class="sec-title"><span>标签</span><span>' + a.tags.length + ' 个</span></div><div class="tag-edit" id="tagEdit">' +
       a.tags.map(function (t) {
         return '<span class="tag is-editable" role="button" tabindex="0" data-edit-tag="' + esc(t) + '">' + esc(t) +
@@ -1291,22 +1300,16 @@
     return html;
   }
 
-  /** 正文区当前显示的那一版（整理版优先，除非切到了原文）。 */
-  function shownBodyOf(a) {
-    return a.bodyClean && state.bodyView !== 'raw' ? a.bodyClean : (a.body || '');
-  }
-
   function renderDrawer(id) {
     var a = findAsset(id);
     if (!a) return;
+    // 换素材回到顶部；同一素材重绘（切原文 / 整理版、重新整理）留在原地。
+    var keepTop = state.openId === id ? els.drawerBody.scrollTop : 0;
     state.openId = id;
     els.drawerTitle.textContent = a.title;
     els.drawerType.textContent = D.TYPE_META[a.type].en + ' · ' + a.id + ' · ' + a.version;
     els.drawerBody.innerHTML = drawerHTML(a);
-    Array.prototype.forEach.call(
-      els.drawerBody.querySelectorAll('.drawer-info, .drawer-preview'),
-      function (el) { el.scrollTop = 0; }
-    );
+    els.drawerBody.scrollTop = keepTop;
 
     var list = currentList();
     var idx = -1;
@@ -1379,7 +1382,7 @@
     if (!els.drawer.classList.contains('is-open')) lastFocus = document.activeElement;
     drawerAnchor = anchor || document.querySelector('[data-id="' + id + '"]');
     state.frame = 0;
-    state.bodyView = null;
+    state.tidyOpen = false;
     renderDrawer(id);
     // 提示词与正文不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
     if (!('prompt' in a) || !('body' in a)) {
@@ -1819,6 +1822,13 @@
 
     els.sort.addEventListener('change', function () {
       state.sort = els.sort.value;
+      // 换字段回到该字段的自然方向（名称 A–Z、时间与数值从大到新/小）。
+      state.sortDir = V.SORT_DEFAULT_DIR[state.sort] || 'desc';
+      render();
+    });
+
+    els.sortDir.addEventListener('click', function () {
+      state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
       render();
     });
 
@@ -2090,10 +2100,13 @@
           copyRaw(a.prompt || '').then(function (ok) { toast(ok ? '提示词已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
         }
         if (act === 'copy-body') {
-          copyRaw(shownBodyOf(a) || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+          copyRaw(a.body || '').then(function (ok) { toast(ok ? '正文已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
         }
-        if (act === 'toggle-body-view') {
-          state.bodyView = state.bodyView === 'raw' ? 'clean' : 'raw';
+        if (act === 'copy-tidy') {
+          copyRaw(a.bodyClean || '').then(function (ok) { toast(ok ? '整理版已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+        }
+        if (act === 'toggle-tidy') {
+          state.tidyOpen = !state.tidyOpen;
           renderDrawer(a.id);
         }
         if (act === 'tidy-body') {
@@ -2101,7 +2114,7 @@
           action.textContent = '整理中…';
           S.tidyBody(a.id).then(function (res) {
             a.bodyClean = res.bodyClean;
-            state.bodyView = 'clean';
+            state.tidyOpen = true;
             toast(res.truncated ? '已整理（原文过长，只整理了前几段）' : '已整理', 'ok');
             renderDrawer(a.id);
             render();
@@ -2287,6 +2300,7 @@
         state.color = sq.color || null;
         state.q = sq.q || '';
         state.sort = sq.sort || 'updated';
+        state.sortDir = sq.dir || V.SORT_DEFAULT_DIR[state.sort] || 'desc';
         state.filters = { fav: !!(sq.filters && sq.filters.fav), status: (sq.filters && sq.filters.status) || null };
         state.smartId = smart;
       }

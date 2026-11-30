@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { mergeAxisTag } from '../server/pools.mjs';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -126,4 +127,20 @@ test('别名归一：写入旧名得到新名，且不污染池', async () => {
   assert.equal(status, 200);
   assert.deepEqual(body.tags, ['摄影'], '旧名应被归一为新名');
   assert.deepEqual(readPool(), before, '旧名不该被当作新标签写回池');
+});
+
+test('只并一个轴：替换该轴旧值、其它轴原样、判不出时不动', () => {
+  const pool = {
+    byName: new Map([
+      ['B站', { axis: 'P' }],
+      ['网文写作', { axis: 'A' }],
+      ['实操教程', { axis: 'D' }],
+      ['观点经验', { axis: 'D' }]
+    ])
+  };
+  const old = ['B站', '网文写作'];
+  assert.deepEqual(mergeAxisTag(pool, old, 'D', '观点经验'), ['B站', '网文写作', '观点经验']);
+  assert.deepEqual(mergeAxisTag(pool, ['B站', '实操教程'], 'D', '观点经验'), ['B站', '观点经验'], '旧 D 应被替换而不是叠加');
+  assert.deepEqual(mergeAxisTag(pool, ['B站', '实操教程'], 'D', ''), ['B站', '实操教程'], '判不出时整组不动');
+  assert.deepEqual(old, ['B站', '网文写作'], '不应改动传入数组');
 });
