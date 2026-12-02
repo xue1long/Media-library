@@ -13,7 +13,7 @@
     "sync:fav": "node tools/favorites/cli.mjs",
     "sync:xhs": "node tools/favorites/cli.mjs",
     "watch:once": "node tools/watch-once.mjs",
-    "test": "node --test test/api.test.mjs test/pools.test.mjs test/settings.test.mjs test/skills.test.mjs test/decompose.test.mjs test/tag-layers.test.mjs test/tag-edit.test.mjs test/import-mj.test.mjs test/import-bili.test.mjs test/tidy.test.mjs test/sort.test.mjs test/favorites-sync.test.mjs test/watch.test.mjs test/restart.test.mjs test/library-paths.test.mjs"
+    "test": "node --test test/api.test.mjs test/pools.test.mjs test/settings.test.mjs test/skills.test.mjs test/decompose.test.mjs test/tag-layers.test.mjs test/tag-edit.test.mjs test/import-mj.test.mjs test/import-bili.test.mjs test/tidy.test.mjs test/sort.test.mjs test/card-when.test.mjs test/favorites-sync.test.mjs test/watch.test.mjs test/restart.test.mjs test/library-paths.test.mjs"
   },
   "dependencies": {
     "js-yaml": "^4.1.1",

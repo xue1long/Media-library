@@ -126,6 +126,16 @@ async function rawJson(url, cookieHeader) {
   return res.json();
 }
 
+/** WBI 混密钥：nav 里取，缓存一小时（它不常变，但会变）。 */
+async function mixinKey(cookieHeader, json) {
+  if (!keyCache.key || Date.now() - keyCache.at > 3600 * 1000) {
+    const key = mixinKeyOf(await json(API + '/x/web-interface/nav', cookieHeader));
+    if (!key) throw new Error('nav 没有返回 WBI 密钥');
+    keyCache = { key, at: Date.now() };
+  }
+  return keyCache.key;
+}
+
 /** 空间投稿的一条 → 快照契约的一条。简介（description）也在列表里，不用再进详情页。 */
 export function noteFromSpace(video) {
   const bvid = String(video.bvid || '');
@@ -150,18 +160,13 @@ export function noteFromSpace(video) {
  */
 export async function fetchSpaceVideos(mid, { cookieHeader = '', maxPages = 10, pageSize = 30, json = null } = {}) {
   const raw = json || rawJson;
-  if (!keyCache.key || Date.now() - keyCache.at > 3600 * 1000) {
-    const nav = await raw(API + '/x/web-interface/nav', cookieHeader);
-    const key = mixinKeyOf(nav);
-    if (!key) throw new Error('nav 没有返回 WBI 密钥');
-    keyCache = { key, at: Date.now() };
-  }
+  const key = await mixinKey(cookieHeader, raw);
   const notes = [];
   const seen = new Set();
   let total = 0;
   let pages = 0;
   for (let pn = 1; pn <= maxPages; pn += 1) {
-    const query = signWbi({ mid: String(mid), ps: pageSize, pn, order: 'pubdate', platform: 'web' }, keyCache.key);
+    const query = signWbi({ mid: String(mid), ps: pageSize, pn, order: 'pubdate', platform: 'web' }, key);
     const payload = await defaultJson(API + '/x/space/wbi/arc/search?' + query, cookieHeader);
     const data = payload.data || {};
     const vlist = (data.list && data.list.vlist) || [];
@@ -219,15 +224,20 @@ async function defaultJson(url, cookieHeader) {
 }
 
 /**
- * 取一条视频的 AI 字幕原文。三步：view 拿 cid → player/v2 拿字幕清单 → 下字幕 JSON。
+ * 取一条视频的 AI 字幕原文。三步：view 拿 cid → player 拿字幕清单 → 下字幕 JSON。
  * 匿名也能走完前两步，但字幕清单会是空的（allow_submit:false），所以必须带 SESSDATA。
+ * 必须走 wbi 签名的 /x/player/wbi/v2：未签名的 /x/player/v2 会返回别条视频的字幕，
+ * 同一请求连打都在「对/空/串片」之间抖（判据见 bilibili-subtitle-fetch 仓的 MEMORY.md）。
  * 返回 { state: 'ok'|'none'|'login-required', text, lan }。
  */
 export async function fetchSubtitle(bvid, { cookieHeader = '', json = defaultJson } = {}) {
   const view = await json(API + '/x/web-interface/view?bvid=' + encodeURIComponent(bvid), cookieHeader);
   const cid = view.data && view.data.cid;
   if (!cid) return { state: 'none', text: '', lan: '' };
-  const player = await json(API + '/x/player/v2?bvid=' + encodeURIComponent(bvid) + '&cid=' + cid, cookieHeader);
+  const player = await json(
+    API + '/x/player/wbi/v2?' + signWbi({ bvid, cid }, await mixinKey(cookieHeader, json)),
+    cookieHeader
+  );
   const subtitle = (player.data && player.data.subtitle) || {};
   const picked = pickSubtitle(subtitle.subtitles);
   if (!picked) return { state: cookieHeader ? 'none' : 'login-required', text: '', lan: '' };

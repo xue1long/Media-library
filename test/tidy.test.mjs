@@ -110,6 +110,26 @@ test('调用失败与空返回都要抛错', async () => {
   } finally { globalThis.fetch = prev; }
 });
 
+test('思考型模型把额度烧光时：空返回与半句话都不算成功', async () => {
+  const prev = globalThis.fetch;
+  try {
+    // 真实症状：max_tokens 全被 reasoning 吃掉，content 空、finish_reason=length
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'length', message: { content: '', reasoning_content: '思考…' } }] }) });
+    await assert.rejects(() => callChat({ base_url: 'https://x', model: 'm' }, buildMessages('原文', 0, 1)), /没有返回内容/);
+
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'length', message: { content: '半句话' } }] }) });
+    await assert.rejects(() => callChat({ base_url: 'https://x', model: 'm' }, buildMessages('原文', 0, 1)), /截断/);
+
+    const sent = [];
+    globalThis.fetch = async (url, init) => {
+      sent.push(JSON.parse(init.body).max_tokens);
+      return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '好' } }] }) };
+    };
+    assert.equal(await callChat({ base_url: 'https://x', model: 'm' }, buildMessages('原文', 0, 1)), '好');
+    assert.ok(sent[0] >= 16000, '默认额度要留够正文，不能全被 reasoning 吃掉');
+  } finally { globalThis.fetch = prev; }
+});
+
 test('整篇整理：多块按顺序拼接，超上限时附截断说明', async () => {
   const prev = globalThis.fetch;
   const prompts = [];

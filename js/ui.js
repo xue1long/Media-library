@@ -1,5 +1,6 @@
 (function () {
   var S = window.AtlasStore;
+  var D = window.AtlasData;
   var toastTimer = null;
 
   function esc(s) {
@@ -96,6 +97,18 @@
     });
   }
 
+  /** 卡片脚上的时间：有发布时间就显示它（绝对日期），没有回退「更新 X 天前」；两者都空给破折号。 */
+  function cardWhen(a) {
+    var iso = a.publishedAt;
+    if (iso) return { text: iso.slice(0, 10), full: fullTime(iso) };
+    if (a.updatedAt) return { text: '更新 ' + D.timeAgo(a.updatedAt), full: fullTime(a.updatedAt) };
+    return { text: '—', full: '' };
+  }
+
+  function fullTime(iso) {
+    return iso.length > 10 ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : iso;
+  }
+
   /** 把 from 列挪到 to 列前面/后面（拖列头用的）；名称列固定，不在 cols 里。 */
   function moveColumn(cols, from, to, after) {
     if (from === to || cols.indexOf(from) === -1 || cols.indexOf(to) === -1) return cols.slice();
@@ -148,6 +161,7 @@
     SORT_DEFAULT_DIR: SORT_DEFAULT_DIR,
     SORT_GET: SORT_GET,
     sortAssets: sortAssets,
+    cardWhen: cardWhen,
     moveColumn: moveColumn,
     toast: toast,
     copyText: copyText,

@@ -84,7 +84,9 @@ export function buildMessages(chunk, index, total, system) {
 /** 按提供商协议发一次对话请求，返回纯文本。 */
 export async function callChat(provider, messages, opts) {
   const timeoutMs = (opts && opts.timeoutMs) || 120000;
-  const maxTokens = (opts && opts.maxTokens) || 4000;
+  // max_tokens 是「思考 + 正文」的总额度。会思考的模型（如 deepseek-v4.1-flash）在小额度下
+  // 会把额度全烧在 reasoning 上，正文返回空串或半句话，症状是「整理失败：模型没有返回内容」。
+  const maxTokens = (opts && opts.maxTokens) || 16000;
   const root = String(provider.base_url || '').replace(/\/$/, '');
   const chatPath = String(provider.chat_path || '').trim();
   const key = String(provider.api_key || '');
@@ -126,11 +128,15 @@ export async function callChat(provider, messages, opts) {
     throw new Error('HTTP ' + res.status + (detail ? '：' + detail : ''));
   }
   const data = await res.json().catch(function () { return {}; });
+  const choice = (data.choices && data.choices[0]) || {};
   const text = provider.api === 'anthropic-messages'
     ? ((data.content && data.content[0] && data.content[0].text) || '')
-    : (((data.choices && data.choices[0] && data.choices[0].message) || {}).content || '');
+    : ((choice.message || {}).content || '');
   const out = String(text).trim();
   if (!out) throw new Error('模型没有返回内容');
+  // 截断的正文比报错更坏：半句话存进 bodyClean，看不出来是断的。宁可让用户重试。
+  const finish = provider.api === 'anthropic-messages' ? data.stop_reason : choice.finish_reason;
+  if (finish === 'length' || finish === 'max_tokens') throw new Error('模型输出被长度上限截断，请重试');
   return out;
 }
 

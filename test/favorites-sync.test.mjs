@@ -419,25 +419,32 @@ test('字幕 JSON → 纯文本；多条字幕优先挑 AI 中文', () => {
   assert.equal(pickSubtitle([{ lan: 'zh-CN' }]), null, '没有 subtitle_url 的不算');
 });
 
-test('字幕抓取：view→cid→player→字幕 JSON 三步走通；匿名时告知要登录', async () => {
+test('字幕抓取：view→cid→wbi 签名的 player→字幕 JSON 走通；匿名时告知要登录', async () => {
+  const NAV = { code: 0, data: { wbi_img: { img_url: 'https://x/7cd084941338484aae1ad9425b84077c.png', sub_url: 'https://x/4932caff0ff746eab6f01bf08b70ac45.png' } } };
   const calls = [];
   const fakeJson = async (url) => {
     calls.push(url);
     if (url.includes('/x/web-interface/view')) return { code: 0, data: { cid: 123 } };
-    if (url.includes('/x/player/v2')) return { code: 0, data: { subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisub.example.com/a.json' }] } } };
+    if (url.includes('/x/web-interface/nav')) return NAV;
+    if (url.includes('/x/player/wbi/v2')) return { code: 0, data: { subtitle: { subtitles: [{ lan: 'ai-zh', subtitle_url: '//aisub.example.com/a.json' }] } } };
     return SUB_JSON;
   };
   const got = await fetchSubtitle('BV1aaaaaaaa1', { cookieHeader: 'SESSDATA=xx', json: fakeJson });
   assert.equal(got.state, 'ok');
   assert.match(got.text, /第一句/);
   assert.equal(got.lan, 'ai-zh');
-  assert.equal(calls.length, 3);
-  assert.match(calls[2], /^https:\/\/aisub\.example\.com/, '协议相对的地址要补 https');
+  assert.equal(calls.length, 4, 'view → nav → 签名 player → 字幕 JSON');
+  const playerCall = calls.find((u) => u.includes('/x/player/wbi/v2'));
+  assert.ok(playerCall, '必须走签名接口：未签名的 player/v2 会串片');
+  assert.match(playerCall, /[?&]w_rid=/);
+  assert.match(calls[calls.length - 1], /^https:\/\/aisub\.example\.com/, '协议相对的地址要补 https');
 
   const anon = await fetchSubtitle('BV1aaaaaaaa1', {
-    json: async (url) => (url.includes('/x/player/v2')
-      ? { code: 0, data: { subtitle: { subtitles: [] } } }
-      : { code: 0, data: { cid: 123 } })
+    json: async (url) => {
+      if (url.includes('/x/player/wbi/v2')) return { code: 0, data: { subtitle: { subtitles: [] } } };
+      if (url.includes('/x/web-interface/nav')) return NAV;
+      return { code: 0, data: { cid: 123 } };
+    }
   });
   assert.equal(anon.state, 'login-required', '没有 cookie 且没字幕 → 提示要登录');
 });

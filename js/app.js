@@ -836,6 +836,7 @@
     var html = '<div class="asset-grid">';
     list.forEach(function (a) {
       var sel = state.selected[a.id] ? ' is-selected' : '';
+      var when = V.cardWhen(a);
       html += '<article class="asset-card' + sel + '" data-id="' + a.id + '">' +
         '<button class="card-open" type="button" data-open="' + a.id + '" aria-label="查看 ' + esc(a.title) + ' 的详情"></button>' +
         T.media(a) + checkButton(a) +
@@ -847,7 +848,7 @@
           a.tags.slice(0, 3).map(function (t) {
             return '<button class="tag tag-filter" type="button" data-filter-tag="' + esc(t) + '" title="按「' + esc(t) + '」筛选">' + esc(t) + '</button>';
           }).join('') + '</div>' +
-          '<div class="card-foot"><span class="when">' + D.timeAgo(a.updatedAt) + ' · ' + a.uses + ' 次引用</span>' +
+          '<div class="card-foot"><span class="when"' + (when.full ? ' title="' + esc(when.full) + '"' : '') + '>' + esc(when.text) + '</span>' +
           '<span class="card-actions">' + starRow(a) + favButton(a) + '</span></div>' +
         '</div>' +
       '</article>';
