@@ -78,6 +78,11 @@
 
       <nav class="side-group" aria-label="设置">
         <p class="side-label">设置</p>
+        <button class="side-link" id="openMonitor" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          来源监控
+          <span class="side-count" id="watchSideCount" hidden>0</span>
+        </button>
         <button class="side-link" id="openSettings" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-1.8-3.1-2 .8a7.6 7.6 0 0 0-2.6-1.5L14.4 3h-3.6l-.3 2.4A7.6 7.6 0 0 0 7.9 6.9l-2-.8-1.8 3.1 1.7 1.3a7.6 7.6 0 0 0 0 3l-1.7 1.3 1.8 3.1 2-.8a7.6 7.6 0 0 0 2.6 1.5l.3 2.4h3.6l.3-2.4a7.6 7.6 0 0 0 2.6-1.5l2 .8 1.8-3.1Z"/></svg>
           设置
@@ -112,6 +117,8 @@
                 <option value="name">名称</option>
                 <option value="size">文件大小</option>
                 <option value="rating">评分</option>
+                <option value="ext">格式</option>
+                <option value="status">状态</option>
               </select>
               <button class="icon-btn sort-dir" id="sortDirBtn" type="button" aria-label="降序，点击改为升序" title="降序">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
@@ -181,6 +188,90 @@
 
           <div class="results" id="results"></div>
           <div class="results-foot" id="resultsFoot"></div>
+        </section>
+
+        <section class="monitor" id="monitorView" hidden aria-label="来源监控">
+          <header class="monitor-head">
+            <div>
+              <h2>来源监控</h2>
+              <p class="monitor-sub">盯住一个 B站 UP 主或一个收藏夹（B站 / 小红书 / 抖音），按间隔把新内容导进素材库。</p>
+            </div>
+            <div class="monitor-actions">
+              <span class="monitor-badge" id="watchCookie">检查登录态…</span>
+              <button class="btn btn-ghost btn-sm" id="watchRefresh" type="button">刷新</button>
+            </div>
+          </header>
+
+          <nav class="monitor-tabs" role="tablist" aria-label="来源监控视图">
+            <button class="monitor-tab is-active" type="button" role="tab" aria-selected="true" data-watch-tab="targets">监控对象</button>
+            <button class="monitor-tab" type="button" role="tab" aria-selected="false" data-watch-tab="uploaders">作者</button>
+          </nav>
+
+          <div class="monitor-panel" id="watchTargetsPanel" role="tabpanel">
+          <form class="watch-form" id="watchForm">
+            <p class="watch-form-title">添加监控</p>
+            <label class="watch-field">
+              <span>来源类型</span>
+              <select class="select" id="watchKind">
+                <option value="bilibili-space" selected>B站 UP 主空间</option>
+                <option value="bilibili-album">B站 收藏夹</option>
+                <option value="xiaohongshu-album">小红书收藏夹</option>
+                <option value="douyin-album">抖音收藏夹</option>
+                <option value="midjourney-board">Midjourney 探索榜</option>
+              </select>
+            </label>
+            <label class="watch-field" id="watchUrlField">
+              <span>空间链接</span>
+              <input id="watchUrl" type="text" placeholder="https://space.bilibili.com/30210365">
+            </label>
+            <label class="watch-field" id="watchAlbumField" hidden>
+              <span>收藏夹</span>
+              <select class="select" id="watchAlbum"></select>
+            </label>
+            <label class="watch-field">
+              <span>备注名</span>
+              <input id="watchName" type="text" placeholder="留空就用平台上的名字">
+            </label>
+            <label class="watch-field">
+              <span>导入到集合</span>
+              <select class="select" id="watchCollection"></select>
+            </label>
+            <label class="watch-field">
+              <span>间隔</span>
+              <select class="select" id="watchInterval">
+                <option value="6">每 6 小时</option>
+                <option value="12" selected>每 12 小时</option>
+                <option value="24">每天</option>
+                <option value="168">每周</option>
+              </select>
+            </label>
+            <label class="watch-field" id="watchDetailField" hidden>
+              <span>每轮开详情页</span>
+              <input id="watchDetailLimit" type="number" min="0" max="500" step="10" value="50">
+            </label>
+            <label class="watch-check" id="watchSubtitlesField"><input type="checkbox" id="watchSubtitles" checked> 自动抓 AI 字幕</label>
+            <button class="btn btn-primary btn-sm" type="submit">添加监控</button>
+          </form>
+
+          <p class="monitor-hint" id="watchAlbumHint" hidden></p>
+          <div class="watch-list asset-grid" id="watchList"></div>
+          <p class="monitor-hint" id="watchHint" hidden></p>
+          </div>
+
+          <div class="monitor-panel" id="watchUploadersPanel" role="tabpanel" hidden>
+            <p class="monitor-hint" id="watchUploaderNote"></p>
+            <div class="watch-uploader-bar">
+              <div class="segmented is-text" role="group" aria-label="作者平台">
+                <button type="button" data-uploader-platform="bilibili" aria-pressed="true">B站</button>
+                <button type="button" data-uploader-platform="xiaohongshu" aria-pressed="false">小红书</button>
+                <button type="button" data-uploader-platform="douyin" aria-pressed="false">抖音</button>
+              </div>
+              <input id="watchUploaderSearch" type="search" placeholder="搜作者名" aria-label="搜作者名">
+              <span class="monitor-hint" id="watchUploaderCount"></span>
+            </div>
+            <div class="watch-list asset-grid" id="watchUploaderList"></div>
+            <p class="monitor-hint" id="watchUploaderHint" hidden></p>
+          </div>
         </section>
       </div>
     </main>
@@ -262,12 +353,38 @@
   </div>
 </div>
 
+<!-- 来源素材：一个监控对象（来源边界）下的素材。列与排序跟素材库列表共用同一套（ADR 0023） -->
+<div class="modal modal-source" id="sourceModal" role="dialog" aria-modal="true" aria-labelledby="sourceTitle" aria-hidden="true" inert>
+  <div class="modal-head">
+    <div>
+      <h2 id="sourceTitle">来源素材</h2>
+      <p id="sourceSub">—</p>
+    </div>
+    <div class="source-actions">
+      <div class="col-wrap">
+        <button class="chip-btn" id="sourceColBtn" type="button" aria-expanded="false" aria-controls="sourceColPop" title="选择显示列">列</button>
+        <div class="popover col-pop" id="sourceColPop" hidden>
+          <p class="pop-title">显示列（拖动列头可换位置）</p>
+          <label class="check-row"><input type="checkbox" checked disabled>名称（固定）</label>
+          <div class="col-opts" id="sourceColList"></div>
+        </div>
+      </div>
+      <button class="icon-btn" id="sourceClose" aria-label="关闭来源素材">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="modal-body source-body" id="sourceBody"></div>
+  <div class="modal-foot source-foot" id="sourceFoot"></div>
+</div>
+
 <!-- 设置：左右栏，左菜单右内容（LLM 提供商 / 关于） -->
 <div class="modal modal-wide settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" inert>
   <div class="settings-layout">
     <aside class="settings-nav" aria-label="设置分区">
       <p class="side-label">设置</p>
       <button class="settings-tab is-active" type="button" data-settings-tab="llm">LLM 提供商</button>
+      <button class="settings-tab" type="button" data-settings-tab="skills">技能</button>
       <button class="settings-tab" type="button" data-settings-tab="about">关于</button>
       <span class="rail-grow"></span>
       <button class="btn btn-ghost btn-sm" type="button" id="settingsClose">关闭</button>
@@ -308,6 +425,20 @@
             </div>
             <p class="llm-status" id="llmStatus" role="status"></p>
           </form>
+        </div>
+      </div>
+      <div class="settings-pane" data-settings-pane="skills" hidden>
+        <header class="settings-head">
+          <div>
+            <h2>技能</h2>
+            <p>一个 .md 一个技能，放在项目根目录 skill/。front matter 的 kind 分两类：整理技能给正文去噪压长度，拆解技能给提示词做七段式拆解。按集合绑定。</p>
+          </div>
+        </header>
+        <div class="llm-layout">
+          <div class="llm-list" id="skillList" aria-label="技能列表"></div>
+          <div class="llm-form">
+            <p class="llm-field">各集合的默认技能<span id="skillBind" class="skill-bind"></span></p>            <p class="llm-status" id="skillStatus" role="status"></p>
+          </div>
         </div>
       </div>
       <div class="settings-pane" data-settings-pane="about" hidden>
@@ -363,5 +494,6 @@
 <script src="js/app.js"></script>
 <script src="js/tag-edit.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/monitor.js"></script>
 </body>
 </html>

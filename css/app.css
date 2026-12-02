@@ -312,6 +312,8 @@ p { text-wrap: pretty; }
 .segmented button:hover { color: var(--fg); }
 .segmented button[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
 .segmented svg { width: 15px; height: 15px; }
+/* 文字版分段：那 30px 固定宽度是给图标按钮的，写字要放开。 */
+.segmented.is-text button { width: auto; padding: 0 10px; font-size: 12px; }
 
 .filter-wrap { position: relative; }
 .popover {
@@ -748,6 +750,27 @@ p { text-wrap: pretty; }
 .llm-status { font-size: 12px; color: var(--muted); min-height: 16px; }
 .llm-status.is-ok { color: var(--accent); }
 .llm-status.is-error { color: var(--danger); }
+.skill-rule {
+  margin: 6px 0 0; font-family: var(--font-mono); font-size: 11px; line-height: 1.5;
+  color: var(--muted); white-space: pre-wrap; max-height: 5.5em; overflow: hidden;
+}
+.skill-bind { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.skill-group { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
+.skill-kind {
+  font-size: 10px; font-weight: 400; padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--border); color: var(--faint);
+}
+.skill-bind-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.skill-bind-row span { width: 130px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-bind-row select {
+  flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface-2); color: var(--fg); font-size: 13px;
+}
+.skill-pick {
+  max-width: 140px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--muted); font-size: 12px;
+}
+.skill-pick:hover { border-color: var(--border-strong); color: var(--fg); }
 .settings-about { display: grid; grid-template-columns: 90px 1fr; gap: 8px 12px; font-size: 13px; }
 .settings-about dt { color: var(--faint); }
 .settings-about dd { color: var(--fg); word-break: break-all; }
@@ -1185,3 +1208,107 @@ textarea.inline-edit { min-height: 78px; line-height: 1.6; resize: vertical; pad
 .coll-row .icon-btn:disabled { opacity: 0.3; cursor: default; }
 
 .status-pill.index-only { border-color: color-mix(in oklch, var(--warn) 45%, var(--border)); color: var(--warn); }
+
+/* ---- 来源监控页 ---- */
+.main.is-monitor .library { display: none; }
+/* display:flex 会盖掉 hidden 属性的 UA 样式，必须显式让 [hidden] 优先 */
+.monitor[hidden] { display: none; }
+.monitor { display: flex; flex-direction: column; gap: 18px; padding: 4px 2px 40px; }
+.monitor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.monitor-head h2 { margin: 0 0 4px; font-size: 18px; }
+.monitor-sub { margin: 0; color: var(--muted, #6b7280); font-size: 13px; }
+.monitor-actions { display: flex; align-items: center; gap: 8px; }
+.monitor-badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(45, 160, 105, .12); color: #2d7a52; }
+.monitor-badge.is-bad { background: rgba(200, 70, 70, .12); color: #b03434; }
+.watch-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: var(--surface, #fff); }
+.watch-form-title { flex: 1 0 100%; margin: 0; font-size: 12px; letter-spacing: .03em; text-transform: uppercase; color: var(--faint, #9ca3af); }
+.watch-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-width: 160px; }
+.watch-field > span { color: var(--muted, #6b7280); }
+.watch-field input, .watch-field select { padding: 7px 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; background: var(--surface, #fff); font: inherit; }
+.watch-field input { min-width: 260px; }
+#watchDetailLimit { min-width: 90px; }
+.watch-check { display: flex; align-items: center; gap: 6px; font-size: 13px; padding-bottom: 8px; }
+/* display:flex 会盖掉浏览器给 [hidden] 的 display:none，这两个字段靠 JS 切显隐。 */
+.watch-field[hidden], .watch-check[hidden] { display: none; }
+/* 卡片本身在 .asset-grid 里排（见 index.html 的两个 class），这里只管卡内结构 */
+.watch-empty { grid-column: 1 / -1; padding: 28px 16px; text-align: center; color: var(--muted, #6b7280); border: 1px dashed var(--line, #e5e7eb); border-radius: 12px; }
+.watch-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: var(--surface, #fff); }
+.watch-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.watch-head { min-width: 0; }
+.watch-title { margin: 0 0 4px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-link { font-size: 12px; color: var(--muted, #6b7280); text-decoration: none; }
+.watch-link:hover { text-decoration: underline; }
+.watch-meta { margin: 0; font-size: 12px; color: var(--muted, #6b7280); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; margin: 0; }
+.watch-stat dt { font-size: 10px; letter-spacing: .03em; text-transform: uppercase; color: var(--faint, #9ca3af); }
+.watch-stat dd { margin: 2px 0 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 15px; color: var(--fg, #111); }
+.watch-bar { height: 4px; border-radius: 2px; background: var(--line, #e5e7eb); overflow: hidden; }
+.watch-bar > span { display: block; height: 100%; background: var(--steel, #2f5fa8); transition: width .3s; }
+/* 失败原因常常是一整个路径：卡里压两行，悬停看全文 */
+.watch-error { margin: 0; font-size: 12px; color: #b03434; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.watch-progress { color: #2f5fa8; }
+.watch-card-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 2px; }
+.watch-card-foot .btn.is-danger { color: #b03434; border-color: rgba(200, 70, 70, .45); }
+/* 页内二次确认的「确认删除」态：内嵌 webview 会吞掉 window.confirm，删除类按钮改用它 */
+.btn.is-danger { color: #b03434; border-color: rgba(200, 70, 70, .45); }
+.watch-status { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--chip, #f3f4f6); white-space: nowrap; }
+.watch-status.is-ok { background: rgba(45, 160, 105, .14); color: #2d7a52; }
+.watch-status.is-error, .watch-status.is-blocked { background: rgba(200, 70, 70, .14); color: #b03434; }
+.watch-status.is-running { background: rgba(60, 120, 200, .14); color: #2f5fa8; }
+.monitor-hint { margin: 0; font-size: 13px; color: var(--muted, #6b7280); }
+.monitor-hint.is-error { color: #b03434; }
+
+/* ---- 来源素材：监控对象点开的素材列表（列/排序与素材库列表共用一套，ADR 0023） ---- */
+.modal-source { width: min(1120px, calc(100vw - 32px)); }
+.source-actions { display: flex; align-items: center; gap: 8px; }
+.modal-source .col-wrap { position: relative; }
+.modal-source .popover { z-index: 80; }
+/* 不能是 flex 容器：.asset-list 自己就是滚动容器（overflow-x:auto），做 flex 项会被压成
+   body 的高度再被自己的 overflow:hidden 裁掉，整列滚不动也看不全。 */
+.source-body { display: block; max-height: 60vh; overflow-y: auto; padding-top: 0; }
+/* 让列头钉在 body 的滚动区顶上：asset-list 自己不再是滚动容器，sticky 才认得到 scrollport。 */
+.source-body .asset-list { overflow: visible; }
+.source-body .list-head { position: sticky; top: 0; z-index: 2; }
+.source-empty { padding: 40px 12px; text-align: center; color: var(--muted); font-size: 13px; }
+.source-foot { align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--faint); }
+.source-foot .num { color: var(--muted); }
+
+/* 列头：点排序、拖换位 */
+.list-head [data-sort] { cursor: pointer; user-select: none; }
+.list-head [data-sort]:hover { color: var(--fg); }
+.list-head [data-col-key] { cursor: grab; }
+.list-head [draggable="true"]:active { cursor: grabbing; }
+.list-head .is-dragging { opacity: .4; }
+.list-head .is-drop-target { box-shadow: inset 2px 0 0 var(--steel); }
+.sort-mark { margin-left: 4px; color: var(--fg); }
+
+/* 从来源素材里点开素材详情时，抽屉要压在浮层上面 */
+.drawer.is-over-modal { z-index: 72; }
+
+.watch-card { cursor: pointer; }
+.watch-card:hover { border-color: var(--border-strong, #d1d5db); }
+
+/* 来源监控的两个子标签：监控对象 / UP 主。面板用同一套纵向节奏。 */
+.monitor-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line, #e5e7eb); }
+.monitor-tab {
+  padding: 7px 14px; border: 0; border-bottom: 2px solid transparent; background: none;
+  font: inherit; font-size: 13px; color: var(--muted, #6b7280); cursor: pointer;
+}
+.monitor-tab:hover { color: var(--fg, #111); }
+.monitor-tab.is-active { color: var(--fg, #111); border-bottom-color: var(--steel, #2f5fa8); }
+.monitor-panel { display: flex; flex-direction: column; gap: 18px; }
+.monitor-panel[hidden] { display: none; }
+
+/* UP 主卡片：勾选框在最左，统计走 2×2，名字长也压得住。 */
+.watch-uploader-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.watch-uploader-bar input {
+  flex: 1 1 240px; min-width: 200px; padding: 7px 10px;
+  border: 1px solid var(--line, #e5e7eb); border-radius: 8px; background: var(--surface, #fff); font: inherit;
+}
+.uploader-top { display: flex; align-items: flex-start; gap: 10px; }
+.uploader-pick { display: flex; align-items: center; padding-top: 2px; cursor: pointer; }
+.uploader-pick input { width: 16px; height: 16px; cursor: pointer; }
+.uploader-card .watch-head { flex: 1; min-width: 0; }
+.uploader-card .watch-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.uploader-card.is-watched { opacity: .72; }
+

@@ -1,8 +1,12 @@
 // 标签就地编辑：点标签 chip → 弹出「同层级」候选 → 选中即保存。
-// 层级来自池（P 平台 / A 内容域 / A2 子主题 / D 内容形态）；无轴的池退化为平铺。
+// 层级来自池：P 平台只读 / A 内容域单选 / A2 子主题自动补父（视频转录的三层）；
+// 其余轴（D 形态、S 风格、B 主体、T 题材、U 用途、M 模型、J 等）与无轴平铺池一样是普通多选切换。
 (function () {
   var TL = window.AtlasTagLayers;
-  var AXIS_LABEL = { P: '平台', A: '内容域', A2: '子主题', D: '内容形态' };
+  var AXIS_LABEL = {
+    P: '平台', A: '内容域', A2: '子主题', D: '内容形态',
+    S: '风格', B: '主体', T: '题材', U: '用途', M: '模型', J: '其他'
+  };
 
   function store() { return window.AtlasStore; }
 
@@ -35,10 +39,6 @@
         return ax !== 'A' && ax !== 'A2';
       });
       tags.push(tag);
-    } else if (!axis) {
-      // 平铺池（没有轴）：普通多选切换
-      if (has) tags = tags.filter(function (t) { return t !== tag; });
-      else tags.push(tag);
     } else if (axis === 'A2') {
       if (has) {
         tags = tags.filter(function (t) { return t !== tag; });
@@ -54,7 +54,8 @@
         }
         tags.push(tag);
       }
-    } else if (axis === 'D') {
+    } else {
+      // 其余轴都是普通多选切换。早先只写了 D，多轴池（S/B/T、S/B/U/M/J）点标签会静默无操作。
       if (has) tags = tags.filter(function (t) { return t !== tag; });
       else tags.push(tag);
     }

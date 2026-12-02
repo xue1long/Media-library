@@ -108,9 +108,9 @@ test('只迁磁盘上真有的样本，4 张成 4 帧，标签按三轴映射', 
   assert.match(sample.source, /midjourney\.com\/explore/);
   assert.equal(sample.title.length <= 41, true, '标题不超过 40 字（多一个省略号）');
 
-  // 图片已经复制进库，origin 指向库内
-  assert.ok(origin.path.startsWith(libraryDir));
-  for (const rel of origin.files) assert.ok(fs.existsSync(path.join(origin.path, rel)), '帧文件应在库内：' + rel);
+  // 图片已经复制进库，origin 存相对库目录的路径、指向库内
+  assert.equal(path.isAbsolute(origin.path), false, 'origin.path 存相对路径，库搬家不失效');
+  for (const rel of origin.files) assert.ok(fs.existsSync(path.join(libraryDir, origin.path, rel)), '帧文件应在库内：' + rel);
 
   const material = db.prepare("SELECT * FROM assets WHERE origin LIKE '%mj-materials%'").get();
   assert.equal(material.collection, '我的素材');

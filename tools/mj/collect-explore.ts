@@ -481,6 +481,8 @@ export interface CollectOptions {
   batch?: string
   /** 只抓接口不下图（调试用） */
   skipImages?: boolean
+  /** 这些作业已经进过库：不再下载它们的图（来源监控用它省掉每轮几百张重复下载） */
+  skipIds?: Set<string>
   /** 日志 */
   log?: (message: string) => void
 }
@@ -493,6 +495,8 @@ export interface CollectSummary {
   imagesDownloaded: number
   imagesRemoved: number
   batches: number
+  /** 榜上最新一条的生成时间（毫秒）；来源监控拿它当「最新条目」展示 */
+  latest: number
 }
 
 /** 隔壁仓的站点目录（默认在隔壁仓里） */
@@ -735,6 +739,7 @@ export async function collectExplore(options: CollectOptions): Promise<CollectSu
   const windowDays = options.windowDays ?? DEFAULT_WINDOW_DAYS
   const batch = options.batch ?? localISODate()
   const root = options.root
+  const skipIds = options.skipIds ?? new Set<string>()
 
   const snapshotPath = path.join(root, 'config', 'explore.yaml')
   const thumbsDir = path.join(root, 'public', 'explore', 'thumbs')
@@ -784,6 +789,8 @@ export async function collectExplore(options: CollectOptions): Promise<CollectSu
           // 灯箱大图（640px）：先下这一档，缩略图由它重编码而来
           const midFile = path.join(root, 'public', 'explore', midPathOf(job.id, index))
           wantedMids.add(path.basename(midFile))
+          // 已入库的作业只保图、不再下：一轮少下几百张，也少撞几次 Cloudflare。
+          if (skipIds.has(job.id)) continue;
           if (!(fs.existsSync(midFile) && fs.statSync(midFile).size > 1024)) {
             midTasks.push({ file: midFile, url: `${CDN_BASE}${job.id}/0_${index}_640_N.webp` })
           }
@@ -856,6 +863,7 @@ export async function collectExplore(options: CollectOptions): Promise<CollectSu
       imagesDownloaded,
       imagesRemoved,
       batches: config.batches.length,
+      latest: kept.reduce((max, job) => Math.max(max, Number(job.enqueueTime) || 0), 0),
     }
   } finally {
     fs.rmSync(cookieFile, { force: true })

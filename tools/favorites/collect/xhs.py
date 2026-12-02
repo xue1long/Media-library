@@ -26,8 +26,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 ALBUMS_FILE = HERE.parent / "albums.json"
-DEFAULT_COOKIES = ROOT / "library" / "xhs-cookies.txt"
-DEFAULT_PROFILE = ROOT / "library" / "browser" / "xhs-login"
+# 机器私有：登录态和 Playwright 档案放 .local，不进同步盘（与 server/index.mjs 的 PRIVATE_DIR 同口径）。
+DEFAULT_COOKIES = ROOT / ".local" / "xhs-cookies.txt"
+DEFAULT_PROFILE = ROOT / ".local" / "browser" / "xhs-login"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 

@@ -1,198 +1,246 @@
 {
-  "_comment": "AI 生图参考（提示词生图集 / Eagle 导入）的允许标签清单。名称按现有数据生成，轴与父子关系待治理时补。",
+  "_comment": "AI 生图参考（提示词生图集 / Eagle 导入）的允许标签清单。轴：S 风格/媒介、B 主体/题材、U 用途/呈现、M 生成模型、J 与画面无关的来源痕迹。平铺分组，不是三层（没有 A 轴，见 ADR 0020）。",
   "name": "AI 生图参考",
   "patterns": [],
   "tags": [
     {
       "name": "摄影",
+      "axis": "S",
       "sort_order": 10
     },
     {
       "name": "Imge-2",
+      "axis": "M",
       "sort_order": 20
     },
     {
       "name": "社交媒体帖子",
+      "axis": "U",
       "sort_order": 30
     },
     {
       "name": "Nano Banana",
+      "axis": "M",
       "sort_order": 40
     },
     {
       "name": "人像·自拍",
+      "axis": "B",
       "sort_order": 50
     },
     {
       "name": "产品营销",
+      "axis": "U",
       "sort_order": 60
     },
     {
       "name": "角色",
+      "axis": "B",
       "sort_order": 70
     },
     {
       "name": "电影·电影剧照",
+      "axis": "S",
       "sort_order": 80
     },
     {
       "name": "网红·模特",
+      "axis": "B",
       "sort_order": 90
     },
     {
       "name": "插画",
+      "axis": "S",
       "sort_order": 100
     },
     {
       "name": "海报·传单",
+      "axis": "U",
       "sort_order": 110
     },
     {
       "name": "文本·排版",
+      "axis": "U",
       "sort_order": 120
     },
     {
       "name": "个人资料·头像",
+      "axis": "U",
       "sort_order": 130
     },
     {
       "name": "漫画·故事板",
+      "axis": "U",
       "sort_order": 140
     },
     {
       "name": "3D 渲染",
+      "axis": "S",
       "sort_order": 150
     },
     {
       "name": "产品",
+      "axis": "B",
       "sort_order": 160
     },
     {
       "name": "风景·自然",
+      "axis": "B",
       "sort_order": 170
     },
     {
       "name": "极简主义",
+      "axis": "S",
       "sort_order": 180
     },
     {
       "name": "动漫·漫画",
+      "axis": "S",
       "sort_order": 190
     },
     {
       "name": "城市风光·街道",
+      "axis": "B",
       "sort_order": 200
     },
     {
       "name": "游戏素材",
+      "axis": "U",
       "sort_order": 210
     },
     {
       "name": "建筑·室内设计",
+      "axis": "B",
       "sort_order": 220
     },
     {
       "name": "摘要·背景",
+      "axis": "U",
       "sort_order": 230
     },
     {
       "name": "复古·怀旧",
+      "axis": "S",
       "sort_order": 240
     },
     {
       "name": "团体·情侣",
+      "axis": "B",
       "sort_order": 250
     },
     {
       "name": "信息图·教育视觉图",
+      "axis": "U",
       "sort_order": 260
     },
     {
       "name": "动物·生物",
+      "axis": "B",
       "sort_order": 270
     },
     {
       "name": "时尚单品",
+      "axis": "B",
       "sort_order": 280
     },
     {
       "name": "食品·饮料",
+      "axis": "B",
       "sort_order": 290
     },
     {
       "name": "赛博朋克·科幻",
+      "axis": "S",
       "sort_order": 300
     },
     {
       "name": "图表",
+      "axis": "U",
       "sort_order": 310
     },
     {
       "name": "草图·线稿",
+      "axis": "S",
       "sort_order": 320
     },
     {
       "name": "App·网页设计",
+      "axis": "U",
       "sort_order": 330
     },
     {
       "name": "电商主图",
+      "axis": "U",
       "sort_order": 340
     },
     {
       "name": "车辆",
+      "axis": "B",
       "sort_order": 350
     },
     {
       "name": "水彩画",
+      "axis": "S",
       "sort_order": 360
     },
     {
       "name": "漫画·图画小说",
+      "axis": "S",
       "sort_order": 370
     },
     {
       "name": "Q 版·Q 萌风",
+      "axis": "S",
       "sort_order": 380
     },
     {
       "name": "水墨·中国风",
+      "axis": "S",
       "sort_order": 390
     },
     {
       "name": "YouTube 缩略图",
+      "axis": "U",
       "sort_order": 400
     },
     {
       "name": "油画",
+      "axis": "S",
       "sort_order": 410
     },
     {
       "name": "等距",
+      "axis": "S",
       "sort_order": 420
     },
     {
       "name": "像素艺术",
+      "axis": "S",
       "sort_order": 430
     },
     {
       "name": "参考",
+      "axis": "J",
       "sort_order": 440
     },
     {
       "name": "已授权",
+      "axis": "J",
       "sort_order": 450
     },
     {
       "name": "可用",
+      "axis": "J",
       "sort_order": 460
     },
     {
       "name": "场景",
+      "axis": "U",
       "sort_order": 470
     },
     {
       "name": "元素",
+      "axis": "U",
       "sort_order": 480
     }
   ]

@@ -64,7 +64,8 @@
       if (!raw) return DEFAULT_COLUMNS.slice();
       var arr = JSON.parse(raw);
       if (!Array.isArray(arr)) return DEFAULT_COLUMNS.slice();
-      return LIST_COLUMN_ORDER.filter(function (k) { return arr.indexOf(k) !== -1; });
+      // 顺序是用户拖出来的：照存原样，只滤掉已经不存在的列。
+      return arr.filter(function (k) { return LIST_COLUMNS[k]; });
     } catch (e) { return DEFAULT_COLUMNS.slice(); }
   }
 
@@ -85,6 +86,7 @@
     filters: { fav: false, status: null },
     selected: {},
     tidyOpen: false,
+    decomposeOpen: false,
     openId: null,
     pendingFiles: [],
     collectionsExpanded: false,
@@ -109,6 +111,15 @@
     colBtn: $('#colBtn'),
     colPop: $('#colPop'),
     colList: $('#colList'),
+    sourceModal: $('#sourceModal'),
+    sourceBody: $('#sourceBody'),
+    sourceFoot: $('#sourceFoot'),
+    sourceTitle: $('#sourceTitle'),
+    sourceSub: $('#sourceSub'),
+    sourceClose: $('#sourceClose'),
+    sourceColBtn: $('#sourceColBtn'),
+    sourceColPop: $('#sourceColPop'),
+    sourceColList: $('#sourceColList'),
     densityBtns: $$('[data-density]'),
     rail: $('#filterRail'),
     favFilter: $('#favFilter'),
@@ -161,6 +172,8 @@
   var lastFocus = null;
   var agentSeeded = false;
   var drawerAnchor = null;
+  // 来源素材浮层：一个监控对象（来源边界）下的素材。列与素材库共用 state.columns，排序各自独立。
+  var watch = { target: null, ids: [], assets: [], sort: 'published', sortDir: 'desc', limit: PAGE, nav: null };
 
   /* ---------------- 数据与查询 ---------------- */
 
@@ -720,7 +733,7 @@
         external.push(t);
       });
       external.sort(function (p, r) { return (counts[r] || 0) - (counts[p] || 0); });
-      var axisLabel = { S: '风格', B: '主体', T: '题材' };
+      var axisLabel = { S: '风格', B: '主体', T: '题材', U: '用途', M: '模型', J: '其他' };
       var groups = {};
       var grouped = false;
       poolTags.forEach(function (t) {
@@ -730,9 +743,12 @@
         (groups[key] = groups[key] || []).push(t);
       });
       var showCount = function (t) { return rowSel(t) ? facets.total : (counts[t] || 0); };
+      // 行的顺序按轴定（怎么画 → 画什么 → 干嘛用 → 哪个模型 → 其它），不按标签在池里的先后。
+      var axisRank = ['风格', '主体', '题材', '用途', '模型', '其他', '当前集合池'];
+      var rank = function (key) { var i = axisRank.indexOf(key); return i === -1 ? axisRank.length : i; };
       if (grouped) {
         tagHtml = rowStart('标签') + allChip + ROW_END;
-        Object.keys(groups).forEach(function (key) {
+        Object.keys(groups).sort(function (p, r) { return rank(p) - rank(r); }).forEach(function (key) {
           tagHtml += rowStart(key) +
             groups[key].map(function (t) { return tagRow(t, t, showCount(t), rowSel(t)); }).join('') + ROW_END;
         });
@@ -780,6 +796,7 @@
       els.cond[k].btn.setAttribute('aria-expanded', 'false');
     });
     els.colPop.hidden = true;    els.colBtn.setAttribute('aria-expanded', 'false');
+    if (els.sourceColPop) { els.sourceColPop.hidden = true; els.sourceColBtn.setAttribute('aria-expanded', 'false'); }
   }
 
   function toggleCond(kind) {
@@ -883,8 +900,32 @@
     return html + '</div>';
   }
 
-  function colHead(key) {
-    return '<span role="columnheader" class="col-' + key + '">' + LIST_COLUMNS[key].label + '</span>';
+  // 列头：可排序列带 data-sort（点一次切到该列、再点翻转方向），可拖列带 data-col-key + draggable。
+  // s 是 {sort, sortDir}：素材库用 state，来源素材列表用自己的，两边渲染同一份列定义。
+  function sortMark(key, s) {
+    return s.sort === key ? '<span class="sort-mark">' + (s.sortDir === 'asc' ? '↑' : '↓') + '</span>' : '';
+  }
+
+  function sortedAttr(key, s) {
+    return s.sort === key ? ' aria-sort="' + (s.sortDir === 'asc' ? 'ascending' : 'descending') + '"' : '';
+  }
+
+  function colHead(key, s) {
+    var sortable = !!V.SORT_GET[key];
+    return '<span role="columnheader" class="col-' + key + (sortable ? ' is-sortable' : '') +
+      '" data-col-key="' + key + '" draggable="true"' +
+      (sortable ? ' data-sort="' + key + '"' + sortedAttr(key, s) : '') +
+      '>' + LIST_COLUMNS[key].label + sortMark(key, s) + '</span>';
+  }
+
+  function listHeadHtml(cols, s) {
+    return '<div class="list-head" role="row">' +
+      '<span class="list-check"></span><span class="list-media"></span>' +
+      // 名称列固定：可点排序，但拖不走（它不参与 max-content 的列宽计算）。
+      '<span role="columnheader" class="list-title-col is-sortable" data-sort="name"' + sortedAttr('name', s) + '>名称' + sortMark('name', s) + '</span>' +
+      cols.map(function (k) { return colHead(k, s); }).join('') +
+      '<span class="list-fav"></span>' +
+    '</div>';
   }
 
   function colCell(asset, key) {
@@ -892,15 +933,59 @@
     return '<span class="list-cell col-' + key + (def.num ? ' num' : '') + '">' + esc(def.cell(asset)) + '</span>';
   }
 
+  /** 点列头：换列就切过去（用该列的自然方向），同一列再点翻转方向。 */
+  function applyHeadSort(target, field) {
+    if (target.sort === field) target.sortDir = target.sortDir === 'asc' ? 'desc' : 'asc';
+    else { target.sort = field; target.sortDir = V.SORT_DEFAULT_DIR[field] || 'desc'; }
+  }
+
+  /**
+   * 列头交互：点表头排序、拖表头换列顺序。
+   * 事件挂在列表容器上（委托），所以换 innerHTML 之后不用重绑。
+   */
+  function bindListHead(container, ctx) {
+    var dragging = null;
+    container.addEventListener('click', function (e) {
+      var cell = e.target.closest('[data-sort]');
+      if (cell) ctx.sort(cell.getAttribute('data-sort'));
+    });
+    container.addEventListener('dragstart', function (e) {
+      var cell = e.target.closest('[data-col-key]');
+      dragging = cell ? cell.getAttribute('data-col-key') : null;
+      if (!dragging) return;
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', dragging); } catch (err) {} }
+      cell.classList.add('is-dragging');
+    });
+    container.addEventListener('dragend', function () {
+      dragging = null;
+      $$('.is-dragging, .is-drop-target', container).forEach(function (el) {
+        el.classList.remove('is-dragging');
+        el.classList.remove('is-drop-target');
+      });
+    });
+    container.addEventListener('dragover', function (e) {
+      var cell = e.target.closest('[data-col-key]');
+      if (!dragging || !cell || cell.getAttribute('data-col-key') === dragging) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      $$('.is-drop-target', container).forEach(function (el) { if (el !== cell) el.classList.remove('is-drop-target'); });
+      cell.classList.add('is-drop-target');
+    });
+    container.addEventListener('drop', function (e) {
+      var cell = e.target.closest('[data-col-key]');
+      if (!dragging || !cell) return;
+      e.preventDefault();
+      var rect = cell.getBoundingClientRect();
+      // 落在列头右半边就插到它后面，左半边插到前面。
+      ctx.order(V.moveColumn(ctx.columns(), dragging, cell.getAttribute('data-col-key'), e.clientX > rect.left + rect.width / 2));
+      dragging = null;
+    });
+  }
+
   function renderList(list) {
     var cols = state.columns;
     var html = '<div class="asset-list" role="table" aria-label="素材列表">' +
-      '<div class="list-head" role="row">' +
-        '<span class="list-check"></span><span class="list-media"></span>' +
-        '<span role="columnheader" class="list-title-col">名称</span>' +
-        cols.map(colHead).join('') +
-        '<span class="list-fav"></span>' +
-      '</div>';
+      listHeadHtml(cols, state);
     list.forEach(function (a) {
       var sel = state.selected[a.id] ? ' is-selected' : '';
       // 标签 / 作者单独成列后，名称副行不再重复它们。
@@ -1191,6 +1276,23 @@
     host.innerHTML = previewHTML(a);
   }
 
+  // 整理技能：默认选中集合绑定的那个；改只影响这一次，不改绑定（绑定在设置里）。
+  function tidySkillPicker(a) {
+    var list = (S.skills().skills || []).filter(function (s) { return s.kind !== 'decompose'; });
+    var bound = S.skillFor(a.collection || '', 'tidy');
+    var known = list.some(function (s) { return s.id === bound; });
+    if (!list.length && !bound) return ''; // 没有技能就别多一个只有「基础规则」的下拉
+    // 绑定的技能文件没了：默认落回基础规则。下拉值会被显式发出去，选着缺失项就等于每次整理都被 400 挡下。
+    var current = known ? bound : '';
+    return '<select class="skill-pick" data-tidy-skill aria-label="本次整理技能" title="本次整理用哪个技能；集合默认在设置 → 技能里改">' +
+      '<option value=""' + (current ? '' : ' selected') + '>基础规则</option>' +
+      list.map(function (s) {
+        return '<option value="' + esc(s.id) + '"' + (s.id === current ? ' selected' : '') + '>' + esc(s.name) + '</option>';
+      }).join('') +
+      (bound && !known ? '<option value="' + esc(bound) + '" disabled>' + esc(bound) + '（缺失）</option>' : '') +
+      '</select>';
+  }
+
   function drawerHTML(a) {
     var on = S.isFavorite(a.id);
     var inTrash = S.isTrash(a.id);
@@ -1203,8 +1305,27 @@
 
     if (a.prompt) {
       text += '<section><div class="sec-title"><span>提示词</span>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-prompt">复制</button></div>' +
+        '<span class="sec-actions">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-prompt">复制</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="decompose-prompt">' +
+            (a.promptDecomposed ? '重新拆解' : '拆解') + '</button>' +
+        '</span></div>' +
         '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
+    }
+
+    // 拆解版：和提示词原文并存的另一版，默认收起，点标题展开。
+    if (a.promptDecomposed) {
+      var decomposedOpen = !!state.decomposeOpen;
+      text += '<section><div class="sec-title">' +
+        '<button class="sec-toggle" type="button" data-action="toggle-decomposed" aria-expanded="' + decomposedOpen + '">' +
+          '<span aria-hidden="true">' + (decomposedOpen ? '▾' : '▸') + '</span>' +
+          '<span>拆解版</span>' +
+          '<span class="sec-count">' + a.promptDecomposed.length + ' 字</span>' +
+        '</button>' +
+        '<span class="sec-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-decomposed">复制</button></span>' +
+        '</div>' +
+        (decomposedOpen ? '<pre class="prompt-block body-block">' + esc(a.promptDecomposed) + '</pre>' : '') +
+        '</section>';
     }
 
     // 整理版：和正文并存的另一版，默认收起，点标题展开。
@@ -1226,6 +1347,7 @@
     text += '<section><div class="sec-title"><span>正文</span>' +
       '<span class="sec-actions">' +
         (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button>' : '') +
+        (a.body ? tidySkillPicker(a) : '') +
         (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="tidy-body">' + (a.bodyClean ? '重新整理' : 'LLM 整理') + '</button>' : '') +
       '</span></div>' +
       (a.body
@@ -1321,6 +1443,8 @@
 
   // 抽屉内的连续浏览：沿用当前筛选与排序，不离开上下文。
   function currentList() {
+    // 从来源素材列表点开的：上一项/下一项留在这批素材里，不串到素材库。
+    if (watch.nav) return watch.nav;
     var base = baseList();
     return sortList(base.filter(function (a) { return state.type === 'all' || a.type === state.type; }));
   }
@@ -1332,7 +1456,7 @@
     for (var i = 0; i < list.length; i++) if (list[i].id === state.openId) idx = i;
     if (idx === -1) return;
     var next = list[idx + offset];
-    if (next) openDrawer(next.id, document.querySelector('[data-id="' + next.id + '"]'));
+    if (next) openDrawer(next.id, rowFor(next.id));
   }
 
   // 宽面板定位：先试卡片右侧，再试左侧；两边都放不下就在视口内水平居中、与卡片顶部对齐。
@@ -1340,7 +1464,7 @@
     var margin = 12;
     var vw = window.innerWidth;
     var vh = window.innerHeight;
-    if (anchor && !anchor.isConnected && state.openId) anchor = document.querySelector('[data-id="' + state.openId + '"]');
+    if (anchor && !anchor.isConnected && state.openId) anchor = rowFor(state.openId);
     var width = Math.min(880, vw - margin * 2);
     els.drawer.style.width = width + 'px';
     els.drawer.style.maxHeight = Math.min(vh - margin * 2, 780) + 'px';
@@ -1383,6 +1507,7 @@
     drawerAnchor = anchor || document.querySelector('[data-id="' + id + '"]');
     state.frame = 0;
     state.tidyOpen = false;
+    state.decomposeOpen = false;
     renderDrawer(id);
     // 提示词与正文不在首屏快照里，点开时补一次（列表不传，见 /api/bootstrap）。
     if (!('prompt' in a) || !('body' in a)) {
@@ -1397,12 +1522,110 @@
 
   function closeDrawer() {
     els.drawer.classList.remove('is-open');
+    els.drawer.classList.remove('is-over-modal');
     els.drawer.setAttribute('aria-hidden', 'true');
     els.drawer.inert = true;
     state.openId = null;
     drawerAnchor = null;
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
   }
+
+  /* ---------------- 来源素材：监控对象 → 这个来源边界下的素材 ---------------- */
+
+  /** 同一个素材可能同时挂在两个监控对象下（交集视图），所以行要从当前打开的浮层里找。 */
+  function rowFor(id) {
+    if (els.sourceModal.classList.contains('is-open')) {
+      var inside = els.sourceBody.querySelector('[data-id="' + id + '"]');
+      if (inside) return inside;
+    }
+    return document.querySelector('[data-id="' + id + '"]');
+  }
+
+  function sourceRowHtml(a, cols) {
+    return '<div class="list-row" data-id="' + a.id + '" role="row">' +
+      '<button class="row-open" type="button" data-open="' + a.id + '" aria-label="查看 ' + esc(a.title) + ' 的详情"></button>' +
+      '<span class="list-check"></span>' +
+      T.media(a) +
+      '<div class="list-name list-title-col"><strong>' + esc(a.title) + '</strong>' +
+        '<span>' + esc(typeLabel(a.type) + (a.ext ? ' · ' + a.ext : '')) + '</span></div>' +
+      cols.map(function (k) { return colCell(a, k); }).join('') +
+      '<span class="list-fav"></span>' +
+    '</div>';
+  }
+
+  function renderSourceList() {
+    if (!watch.target || !els.sourceModal.classList.contains('is-open')) return;
+    var list = V.sortAssets(watch.assets, watch.sort, watch.sortDir);
+    watch.nav = list;
+    var shown = list.slice(0, watch.limit);
+    els.sourceSub.textContent = (watch.target.collection ? watch.target.collection + ' · ' : '') + list.length + ' 条素材';
+    els.sourceBody.innerHTML = list.length
+      ? '<div class="asset-list" role="table" aria-label="来源素材列表">' + listHeadHtml(state.columns, watch) +
+        shown.map(function (a) { return sourceRowHtml(a, state.columns); }).join('') + '</div>'
+      : '<p class="source-empty">这个来源边界下还没有素材。巡检导入后会出现在这里。</p>';
+    els.sourceFoot.innerHTML = list.length
+      ? '<span>已显示 <span class="num">' + shown.length + '</span> / <span class="num">' + list.length + '</span> 项 · 按' +
+        esc(SORT_LABEL[watch.sort] || watch.sort) + (watch.sortDir === 'asc' ? ' · 升序' : ' · 降序') + '</span>' +
+        (shown.length < list.length
+          ? '<button class="btn btn-secondary btn-sm" type="button" id="sourceLoadMore">显示更多（还有 ' + (list.length - shown.length) + ' 项）</button>'
+          : '<span></span>')
+      : '<span></span>';
+  }
+
+  /** 接口只回 id：素材本体取自已加载的全量快照。快照落后于刚跑完的巡检时整份重拉一次。 */
+  function fillSourceList(retried) {
+    watch.assets = watch.ids.map(function (id) { return S.byId(id); }).filter(Boolean);
+    if (watch.assets.length < watch.ids.length && !retried) {
+      return S.resync().then(function () { fillSourceList(true); });
+    }
+    renderSourceList();
+  }
+
+  function openSourceList(target) {
+    watch.target = target;
+    watch.ids = [];
+    watch.assets = [];
+    watch.nav = null;
+    watch.sort = 'published';
+    watch.sortDir = 'desc';
+    watch.limit = PAGE;
+    els.sourceTitle.textContent = target.name || target.sourceId || '来源素材';
+    els.sourceSub.textContent = '读取中…';
+    els.sourceBody.innerHTML = '<p class="source-empty">读取来源素材…</p>';
+    els.sourceFoot.innerHTML = '<span></span>';
+    els.sourceColList.innerHTML = colOptions();
+    lastFocus = document.activeElement;
+    els.sourceModal.inert = false;
+    els.sourceModal.classList.add('is-open');
+    els.sourceModal.setAttribute('aria-hidden', 'false');
+    els.modalScrim.classList.add('is-open');
+    els.sourceClose.focus();
+    fetch('/api/watch/' + encodeURIComponent(target.id) + '/assets')
+      .then(function (res) {
+        return res.json().then(function (body) {
+          if (!res.ok) throw new Error((body && body.error) || ('HTTP ' + res.status));
+          return body;
+        });
+      })
+      .then(function (body) { watch.ids = body.ids || []; fillSourceList(false); })
+      .catch(function (err) {
+        els.sourceBody.innerHTML = '<p class="source-empty">读取失败：' + esc(err && err.message || '未知错误') + '</p>';
+      });
+  }
+
+  function closeSourceList() {
+    els.sourceModal.classList.remove('is-open');
+    els.sourceModal.setAttribute('aria-hidden', 'true');
+    els.sourceModal.inert = true;
+    els.modalScrim.classList.remove('is-open');
+    watch.target = null;
+    watch.nav = null;
+    if (els.drawer.classList.contains('is-open')) closeDrawer();
+    if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+  }
+
+  // monitor.js 只需要一个入口：点开卡片 → 看这个来源的素材。
+  window.AtlasWatchDetail = { open: openSourceList, close: closeSourceList };
 
   /* ---------------- 内联编辑 ---------------- */
 
@@ -1522,6 +1745,10 @@
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
   }
 
+  // 删除集合要二次确认：内嵌 webview 会吞掉 window.confirm（直接返回 false），
+  // 所以走「点一次变成确认、10 秒内再点才删」的页内确认。
+  var pendingDelete = { name: null, timer: null };
+
   function renderCollectionManager() {
     var list = D.COLLECTIONS || [];
     if (!list.length) {
@@ -1535,7 +1762,8 @@
         '<span class="coll-count">' + S.collectionCount(c.name) + '</span>' +
         '<button class="icon-btn" type="button" data-move="-1" aria-label="上移 ' + esc(c.name) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button class="icon-btn" type="button" data-move="1" aria-label="下移 ' + esc(c.name) + '"' + (i === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
-        '<button class="btn btn-ghost btn-sm" type="button" data-del="1">删除</button>' +
+        '<button class="btn btn-ghost btn-sm' + (pendingDelete.name === c.name ? ' is-danger' : '') + '" type="button" data-del="1">' +
+          (pendingDelete.name === c.name ? '确认删除' : '删除') + '</button>' +
         '</div>';
     }).join('');
   }
@@ -1735,10 +1963,28 @@
     render();
   }
 
+  /** 列选择用的复选清单：固定按 LIST_COLUMN_ORDER 排（顺序靠拖列头改，不靠清单）。 */
+  function colOptions() {
+    return LIST_COLUMN_ORDER.map(function (k) {
+      return '<label class="check-row"><input type="checkbox" data-col="' + k + '"' +
+        (state.columns.indexOf(k) !== -1 ? ' checked' : '') + '>' + LIST_COLUMNS[k].label + '</label>';
+    }).join('');
+  }
+
+  /** 勾选结果 → 新的列顺序：已显示的保持用户拖出来的顺序，新勾上的按 canonical 顺序追加到末尾。 */
+  function columnsFromChecks(root) {
+    var on = {};
+    $$('input[data-col]', root).forEach(function (b) { on[b.getAttribute('data-col')] = b.checked; });
+    var keep = state.columns.filter(function (k) { return on[k]; });
+    var add = LIST_COLUMN_ORDER.filter(function (k) { return on[k] && state.columns.indexOf(k) === -1; });
+    setColumns(keep.concat(add));
+  }
+
   function setColumns(cols) {
-    state.columns = LIST_COLUMN_ORDER.filter(function (k) { return cols.indexOf(k) !== -1; });
+    state.columns = cols.filter(function (k, i) { return LIST_COLUMNS[k] && cols.indexOf(k) === i; });
     try { localStorage.setItem(COLUMNS_KEY, JSON.stringify(state.columns)); } catch (e) {}
     render();
+    renderSourceList();
   }
 
   function closeSidebar() {
@@ -1835,10 +2081,7 @@
     els.viewGrid.addEventListener('click', function () { setView('grid'); });
     els.viewAuto.addEventListener('click', function () { setView('auto'); });
     els.viewList.addEventListener('click', function () { setView('list'); });
-    els.colList.innerHTML = LIST_COLUMN_ORDER.map(function (k) {
-      return '<label class="check-row"><input type="checkbox" data-col="' + k + '"' +
-        (state.columns.indexOf(k) !== -1 ? ' checked' : '') + '>' + LIST_COLUMNS[k].label + '</label>';
-    }).join('');
+    els.colList.innerHTML = colOptions();
 
     els.colBtn.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -1850,9 +2093,45 @@
     els.colPop.addEventListener('click', function (e) { e.stopPropagation(); });
     els.colPop.addEventListener('change', function (e) {
       if (!e.target.closest('input[data-col]')) return;
-      var on = {};
-      $$('input[data-col]', els.colPop).forEach(function (b) { on[b.getAttribute('data-col')] = b.checked; });
-      setColumns(LIST_COLUMN_ORDER.filter(function (k) { return on[k]; }));
+      columnsFromChecks(els.colPop);
+    });
+
+    // 列表头：点列排序、拖列换位。素材库和来源素材浮层各绑一次，各自的状态互不干扰。
+    bindListHead(els.results, {
+      columns: function () { return state.columns; },
+      sort: function (field) { applyHeadSort(state, field); render(); },
+      order: function (cols) { setColumns(cols); }
+    });
+
+    els.sourceBody.addEventListener('click', function (e) {
+      var open = e.target.closest('[data-open]');
+      if (!open) return;
+      // 抽屉层级比浮层低，标记一下把它抬到浮层上面。
+      els.drawer.classList.add('is-over-modal');
+      openDrawer(open.getAttribute('data-open'), open.closest('[data-id]'));
+    });
+    els.sourceFoot.addEventListener('click', function (e) {
+      if (!e.target.closest('#sourceLoadMore')) return;
+      watch.limit += PAGE;
+      renderSourceList();
+    });
+    els.sourceClose.addEventListener('click', closeSourceList);
+    els.sourceColBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = els.sourceColPop.hidden;
+      closePops();
+      els.sourceColPop.hidden = !open;
+      els.sourceColBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    els.sourceColPop.addEventListener('click', function (e) { e.stopPropagation(); });
+    els.sourceColPop.addEventListener('change', function (e) {
+      if (!e.target.closest('input[data-col]')) return;
+      columnsFromChecks(els.sourceColPop);
+    });
+    bindListHead(els.sourceBody, {
+      columns: function () { return state.columns; },
+      sort: function (field) { applyHeadSort(watch, field); renderSourceList(); },
+      order: function (cols) { setColumns(cols); }
     });
 
     els.densityBtns.forEach(function (b) {
@@ -2024,10 +2303,22 @@
       if (move) { moveCollection(name, Number(move.getAttribute('data-move'))); return; }
       if (!e.target.closest('[data-del]')) return;
       var count = S.collectionCount(name);
-      var message = count
-        ? '删除集合「' + name + '」？' + count + ' 项素材会回到未分类，素材本身不会被删除。'
-        : '删除空集合「' + name + '」？';
-      if (!window.confirm(message)) return;
+      // 页内二次确认：第一次点变成「确认删除」，10 秒内再点才真的删。
+      if (pendingDelete.name !== name) {
+        pendingDelete.name = name;
+        if (pendingDelete.timer) clearTimeout(pendingDelete.timer);
+        pendingDelete.timer = setTimeout(function () {
+          pendingDelete.name = null;
+          renderCollectionManager();
+        }, 10000);
+        renderCollectionManager();
+        toast(count
+          ? '再点一次「确认删除」：' + count + ' 项素材会回到未分类，素材本身不删。'
+          : '再点一次「确认删除」。（10 秒内有效）');
+        return;
+      }
+      pendingDelete.name = null;
+      if (pendingDelete.timer) clearTimeout(pendingDelete.timer);
       S.deleteCollection(name).then(function () {
         if (state.collection === name) state.collection = null;
         toast('已删除集合「' + name + '」');
@@ -2041,10 +2332,19 @@
       window.AtlasSettings.open();
     });
 
+    var openMonitor = $('#openMonitor');
+    if (openMonitor) {
+      openMonitor.addEventListener('click', function () {
+        closeSidebar();
+        window.AtlasMonitor.open();
+      });
+    }
+
     $('#uploadCancel').addEventListener('click', closeUpload);
     els.modalScrim.addEventListener('click', function () {
       if (els.settingsModal.classList.contains('is-open')) window.AtlasSettings.close();
       else if (els.collectionModal.classList.contains('is-open')) closeCollections();
+      else if (els.sourceModal.classList.contains('is-open')) closeSourceList();
       else closeUpload();
     });
 
@@ -2109,13 +2409,36 @@
           state.tidyOpen = !state.tidyOpen;
           renderDrawer(a.id);
         }
+        if (act === 'toggle-decomposed') {
+          state.decomposeOpen = !state.decomposeOpen;
+          renderDrawer(a.id);
+        }
+        if (act === 'copy-decomposed') {
+          copyRaw(a.promptDecomposed || '').then(function (ok) { toast(ok ? '拆解版已复制' : '复制失败，请手动选择复制', ok ? 'ok' : 'error'); });
+        }
+        if (act === 'decompose-prompt') {
+          action.disabled = true;
+          action.textContent = '拆解中…';
+          S.decomposePrompt(a.id).then(function (res) {
+            a.promptDecomposed = res.promptDecomposed;
+            state.decomposeOpen = true;
+            toast('已拆解（技能：' + (res.skillName || res.skill) + '）', 'ok');
+            renderDrawer(a.id);
+          }).catch(function (err) {
+            toast(err.message || '拆解失败', 'error');
+            renderDrawer(a.id);
+          });
+        }
         if (act === 'tidy-body') {
+          var pick = els.drawerBody.querySelector('[data-tidy-skill]');
           action.disabled = true;
           action.textContent = '整理中…';
-          S.tidyBody(a.id).then(function (res) {
+          S.tidyBody(a.id, pick ? pick.value : '').then(function (res) {
             a.bodyClean = res.bodyClean;
             state.tidyOpen = true;
-            toast(res.truncated ? '已整理（原文过长，只整理了前几段）' : '已整理', 'ok');
+            var msg = res.truncated ? '已整理（原文过长，只整理了前几段）' : '已整理';
+            if (res.skillName) msg += '（技能：' + res.skillName + '）';
+            toast(msg, 'ok');
             renderDrawer(a.id);
             render();
           }).catch(function (err) {
@@ -2232,7 +2555,7 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        if (!els.cond.color.pop.hidden || !els.cond.collection.pop.hidden || !els.cond.status.pop.hidden || !els.colPop.hidden) {
+        if (!els.cond.color.pop.hidden || !els.cond.collection.pop.hidden || !els.cond.status.pop.hidden || !els.colPop.hidden || !els.sourceColPop.hidden) {
           closePops();
         } else if (els.settingsModal.classList.contains('is-open')) {
           window.AtlasSettings.close();
@@ -2244,6 +2567,8 @@
           closeAgent();
         } else if (els.drawer.classList.contains('is-open')) {
           closeDrawer();
+        } else if (els.sourceModal.classList.contains('is-open')) {
+          closeSourceList();
         } else if (els.sidebar.classList.contains('is-open')) {
           closeSidebar();
         }

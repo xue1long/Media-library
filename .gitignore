@@ -1,5 +1,6 @@
 node_modules/
 library/
+.local/
 *.log
 .DS_Store
 .env

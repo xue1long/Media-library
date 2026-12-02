@@ -11,6 +11,8 @@
   var countCache = null;
   // 打标池：集合 → 池文件 → 有序候选。服务端读 pools/，这里只缓存一次。
   var pools = { default: '', collections: {}, pools: {} };
+  // 正文整理技能：集合 → 技能 id。服务端每次现读 skill/，这里的缓存只在设置保存后刷新。
+  var skills = { skills: [], errors: [], collections: [] };
 
   function reindex() {
     index = Object.create(null);
@@ -120,9 +122,12 @@
           return res.json();
         }),
         // 池拿不到不算启动失败：面板退回全库频次，写入仍由服务端兜底。
-        fetch('/api/pools').then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; })
+        fetch('/api/pools').then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; }),
+        // 技能同理：拿不到就是「没有技能」，面板只剩基础规则。
+        fetch('/api/skills').then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; })
       ]).then(function (pair) {
         if (pair[1]) pools = pair[1];
+        if (pair[2]) skills = pair[2];
         applyBootstrap(pair[0]);
         return pair[0];
       }).catch(function (err) {
@@ -137,6 +142,20 @@
     isTrash: function (id) { return !!trashSet[id]; },
 
     pools: function () { return pools; },
+    skills: function () { return skills; },
+    /** 设置页保存绑定后重拉：面板下拉要能看到新绑定，不然得刷新整页。 */
+    loadSkills: function () {
+      return request('GET', '/api/skills').then(function (data) {
+        skills = data || skills;
+        return skills;
+      }).catch(function () { return skills; });
+    },
+    /** 素材所属集合绑定的技能 id（kind: 'tidy' | 'decompose'）；'' = 没绑。 */
+    skillFor: function (collection, kind) {
+      var hit = (skills.collections || []).filter(function (c) { return c.name === collection; })[0];
+      if (!hit) return '';
+      return (kind === 'decompose' ? hit.decomposeSkill : hit.tidySkill) || '';
+    },
     /** 集合当前池的有序标签；集合没登记池时落 default，再没有就空数组。 */
     poolTagsFor: function (collection) {
       var file = pools.collections[collection] || pools.default;
@@ -226,14 +245,32 @@
       return patch(id, { rating: n }, { rating: n });
     },
 
-    /** 正文整理：服务端拿默认 LLM 提供商调用，整理版写回 bodyClean。 */
-    tidyBody: function (id) {
-      return fetch('/api/assets/' + encodeURIComponent(id) + '/tidy', { method: 'POST' })
+    /** 正文整理：服务端拿默认 LLM 提供商调用，整理版写回 bodyClean。
+     *  skill 一定显式传（''=基础规则），这样面板里选的那次覆盖才不会被集合绑定吃掉。 */
+    tidyBody: function (id, skill) {
+      return fetch('/api/assets/' + encodeURIComponent(id) + '/tidy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skill: skill || '' })
+      })
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
             var a = index[id];
             if (a) a.bodyClean = data.bodyClean;
+            return data;
+          });
+        });
+    },
+
+    /** 提示词拆解：框架来自集合绑定的拆解技能，结果写 promptDecomposed。 */
+    decomposePrompt: function (id) {
+      return fetch('/api/assets/' + encodeURIComponent(id) + '/decompose', { method: 'POST' })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+            var a = index[id];
+            if (a) a.promptDecomposed = data.promptDecomposed;
             return data;
           });
         });
@@ -324,6 +361,8 @@
         (D.COLLECTIONS || []).forEach(function (c) { if (c.name === oldName) c.name = result.name; });
         assets.concat(trash).forEach(function (a) { if (a.collection === oldName) a.collection = result.name; });
         countCache = null;
+        // 绑定跟着集合名走：不刷新就会在面板里退回「基础规则」并把它当显式选择发出去。
+        AtlasStore.loadSkills();
         return result;
       });
     },

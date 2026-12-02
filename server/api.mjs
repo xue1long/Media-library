@@ -7,13 +7,24 @@ import {
   getAsset, listAssets, listTrash, insertAsset, writeAsset, trashAsset, restoreAsset,
   purgeAsset, nextId, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, metaSet, localIso,
   createCollection, renameCollection, deleteCollection, reorderCollections, validateCollectionName,
-  collectionExists
+  collectionExists, ensureCollection, collectionSkill, setCollectionSkill
 } from './db.mjs';
 import { scanEagle } from './scan.mjs';
 import { thumbFile, purgeThumbs, originalFile } from './thumbs.mjs';
 import { createPools } from './pools.mjs';
+import { listSkills, findSkill, SKILL_KINDS } from './skills.mjs';
+import { decomposePrompt, buildDecomposeSystem, PROMPT_LIMIT } from './decompose.mjs';
 import { LLM_PRESETS } from './llm-presets.mjs';
-import { pickProvider, tidyBody } from './tidy.mjs';
+import { pickProvider, tidyBody, systemPromptFor } from './tidy.mjs';
+import {
+  listWatchTargets, getWatchTarget, addWatchTarget, updateWatchTarget, removeWatchTarget, markWatchRun, watchStats,
+  watchSourceIds, uploaderStats
+} from './db.mjs';
+import { parseSpaceInput, spaceUrlOf, runWatchTarget, KINDS, BOARD } from './watch.mjs';
+import { loadAlbums } from '../tools/favorites/sync.mjs';
+import { resolvePlatform } from '../tools/favorites/platforms/index.mjs';
+import { fetchVideoOwner } from '../tools/favorites/platforms/bilibili.mjs';
+import { loadCookieHeader } from '../tools/favorites/cookies.mjs';
 
 const MIME = {
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -145,6 +156,7 @@ function briefAsset(asset) {
   const out = publicAsset(asset);
   if (!out) return out;
   delete out.prompt;
+  delete out.promptDecomposed;
   delete out.body;
   delete out.bodyClean;
   const origin = out.origin || {};
@@ -224,8 +236,14 @@ function normalizeLlmProviders(list, existing) {
   return out;
 }
 
-export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
+export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir }) {
+  // 各平台的登录态文件：B站、小红书各一份，互不相干。放机器私有目录，不进同步盘。
+  const privateRoot = privateDir || path.join(root, '.local');
+  const biliCookieFile = () => path.join(privateRoot, 'bili-cookies.txt');
+  const xhsCookieFile = () => path.join(privateRoot, 'xhs-cookies.txt');
   const pools = createPools({ dir: poolsDir || path.join(root, 'pools') });
+  // 技能目录：每次请求现读，改完 markdown 立刻生效（见 server/skills.mjs）。
+  const skillDir = skillsDir || path.join(root, 'skill');
   let bootstrapCache = null;  // 首屏载荷 20MB 级：JSON.stringify 与 gzip 各做一次就缓存住，否则每个请求都阻塞事件循环好几秒。
   let bootstrapEncoded = null;
   const touch = () => { bootstrapCache = null; bootstrapEncoded = null; };
@@ -339,6 +357,139 @@ export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
     const method = req.method || 'GET';
 
     try {
+      // 来源监控：GET 列表 / POST 添加 / PATCH 改 / DELETE 删 / POST run 立即跑。
+      // kind=space 是 UP 主空间，kind=album 是收藏夹（收藏夹清单以 tools/favorites/albums.json 为准），
+      // kind=board 是榜单（Midjourney 探索榜，只有一个，来源与集合都写死）。
+      if (p === '/api/watch' && method === 'GET') {
+        let albums = [];
+        try { albums = loadAlbums().filter((a) => a.enabled); } catch { /* 配置坏了就只列已加的监控 */ }
+        const targets = listWatchTargets(db);
+        const stats = watchStats(db, targets);
+        return sendJson(req, res, {
+          targets: targets.map((t) => ({ ...t, stats: stats.get(t.id) })),
+          login: { bilibili: fs.existsSync(biliCookieFile()), xiaohongshu: fs.existsSync(xhsCookieFile()) },
+          albums
+        });
+      }
+      if (p === '/api/watch' && method === 'POST') {
+        const body = await readBody(req);
+        const kind = KINDS.includes(body.kind) ? body.kind : 'space';
+        const intervalHours = Number(body.intervalHours) || 12;
+        const subtitles = body.subtitles !== false;
+        const detailLimit = body.detailLimit === undefined ? 50 : Math.max(0, Number(body.detailLimit) || 0);
+
+        // 榜单只有一个、只进一个集合：页面上传什么集合都不认（标签池按集合绑，见 ADR 0022）。
+        if (kind === 'board') {
+          ensureCollection(db, BOARD.collection);
+          const result = addWatchTarget(db, {
+            platform: BOARD.platform,
+            kind: 'board',
+            sourceId: BOARD.sourceId,
+            name: BOARD.name,
+            collection: BOARD.collection,
+            intervalHours
+          });
+          if (result.error) return sendJson(req, res, { error: result.error }, 409);
+          return sendJson(req, res, { target: result.target }, 201);
+        }
+
+        if (kind === 'album') {
+          const plat = resolvePlatform(body.platform || '');
+          const picked = plat
+            ? loadAlbums().find((a) => a.platform === plat.id && (a.name === body.album || a.source === body.album))
+            : null;
+          if (!picked) return sendJson(req, res, { error: '没在 tools/favorites/albums.json 里找到这个收藏夹：先给它加一条配置' }, 400);
+          const collection = String(body.collection || picked.collection || '视频转录').trim() || '视频转录';
+          ensureCollection(db, collection);
+          const result = addWatchTarget(db, {
+            platform: picked.platform,
+            kind: 'album',
+            sourceId: picked.source,
+            name: String(body.name || '').trim() || picked.name,
+            collection,
+            tags: Array.isArray(body.tags) && body.tags.length ? body.tags : (picked.tags.length ? picked.tags : [plat.label]),
+            intervalHours,
+            subtitles,
+            detailLimit
+          });
+          if (result.error) return sendJson(req, res, { error: result.error }, 409);
+          return sendJson(req, res, { target: result.target }, 201);
+        }
+
+        const mid = parseSpaceInput(body.spaceUrl || body.mid);
+        // 作者卡片上只有作者名和一条 BV 号：现场问 B站 这个视频属于哪个 UP（一次一请求，不预解析）。
+        let ownerName = '';
+        let resolvedMid = mid;
+        if (!resolvedMid && body.bvid) {
+          const header = fs.existsSync(biliCookieFile()) ? loadCookieHeader(biliCookieFile(), 'bilibili.com') : '';
+          if (!header) {
+            return sendJson(req, res, { error: '没有 B站 登录态，解析不了 UP 主：先跑 npm run sync:fav -- login --platform bilibili' }, 400);
+          }
+          try {
+            const owner = await fetchVideoOwner(String(body.bvid), { cookieHeader: header });
+            if (!owner) return sendJson(req, res, { error: '这条视频的详情里没有 UP 主 mid' }, 502);
+            resolvedMid = owner.mid;
+            ownerName = owner.name;
+          } catch (err) {
+            return sendJson(req, res, { error: '解析 UP 主失败：' + String((err && err.message) || err) }, 502);
+          }
+        }
+        if (!resolvedMid) return sendJson(req, res, { error: '认不出 UP 主：贴 https://space.bilibili.com/<mid> 这样的空间链接' }, 400);
+        const collection = String(body.collection || '视频转录').trim() || '视频转录';
+        ensureCollection(db, collection);
+        const result = addWatchTarget(db, {
+          platform: 'bilibili',
+          kind: 'space',
+          sourceId: resolvedMid,
+          // 从卡片加进来时以平台上的名字为准：库里的 author 可能跟 UP 改名后的名字不一致。
+          name: ownerName || String(body.name || '').trim() || resolvedMid,
+          collection,
+          tags: Array.isArray(body.tags) && body.tags.length ? body.tags : ['B站'],
+          intervalHours,
+          subtitles
+        });
+        if (result.error) return sendJson(req, res, { error: result.error }, 409);
+        return sendJson(req, res, { target: result.target, spaceUrl: spaceUrlOf(resolvedMid) }, 201);
+      }
+      // 某个集合里的创作者（作者卡片）：现算的派生量，按视频数倒序。三平台各一份，只有 B站 能加进监控。
+      if (p === '/api/watch/uploaders' && method === 'GET') {
+        const collection = String(url.searchParams.get('collection') || '').trim() || '视频转录';
+        const asked = String(url.searchParams.get('platform') || '').trim();
+        const platform = ['bilibili', 'xiaohongshu', 'douyin'].includes(asked) ? asked : 'bilibili';
+        return sendJson(req, res, { collection, platform, uploaders: uploaderStats(db, collection, platform) });
+      }
+      if (p.startsWith('/api/watch/')) {
+        const rest = p.slice('/api/watch/'.length).split('/');
+        const id = Number(rest[0]);
+        if (!id) return sendJson(req, res, { error: '缺少监控对象 id' }, 400);
+        const target = getWatchTarget(db, id);
+        if (!target) return sendJson(req, res, { error: '监控对象不存在' }, 404);
+        if (rest[1] === 'run' && method === 'POST') {
+          // 立即巡检：先落 running，再异步跑，页面刷新就能看到状态。
+          markWatchRun(db, id, { status: 'running' });
+          runWatchTarget(db, id, {
+            libraryDir,
+            cookieFile: biliCookieFile(),
+            xhsCookieFile: xhsCookieFile()
+          }).catch((err) => console.error('[watch]', err));
+          return sendJson(req, res, { ok: true, target: getWatchTarget(db, id) }, 202);
+        }
+        if (rest[1] === 'assets' && method === 'GET') {
+          // 来源素材：只回 id，素材本体用前端已加载的全量快照（/api/bootstrap）拼，避免再传一遍。
+          return sendJson(req, res, { ids: watchSourceIds(db, target) });
+        }
+        if (method === 'PATCH' || method === 'PUT') {
+          const body = await readBody(req);
+          const patch = {};
+          for (const key of ['name', 'collection', 'intervalHours', 'subtitles', 'enabled', 'tags', 'detailLimit']) {
+            if (key in body) patch[key] = body[key];
+          }
+          return sendJson(req, res, { target: updateWatchTarget(db, id, patch) });
+        }
+        if (method === 'DELETE') {
+          return sendJson(req, res, { removed: removeWatchTarget(db, id) });
+        }
+      }
       if (method === 'GET' && p === '/api/bootstrap') {
         return sendBootstrap(req, res);
       }
@@ -348,6 +499,50 @@ export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
       // 打标池：集合 → 池文件 → 有序标签清单。UI 用它替代"全库频次 top-14"。
       if (method === 'GET' && p === '/api/pools') {
         return sendJson(req, res, pools.describe());
+      }
+      // 正文整理技能：skill/ 下的技能文件（每次现读）+ 每个集合的绑定（整理 / 拆解各一份）。
+      if (method === 'GET' && p === '/api/skills') {
+        const found = listSkills(skillDir);
+        return sendJson(req, res, {
+          skills: found.skills,
+          errors: found.errors,
+          collections: collectionSummary(db).map((c) => ({
+            name: c.name,
+            tidySkill: c.tidySkill,
+            decomposeSkill: c.decomposeSkill
+          }))
+        });
+      }
+      // 绑定：skill 为空 = 解绑。技能必须存在，且类别要和 kind 对得上。
+      if (method === 'PUT' && p === '/api/skills') {
+        const body = await readBody(req);
+        const collection = String(body.collection || '').trim();
+        const skill = String(body.skill || '').trim();
+        const kind = String(body.kind || 'tidy').trim();
+        if (!SKILL_KINDS.includes(kind)) {
+          return sendJson(req, res, { error: 'kind 只能是 ' + SKILL_KINDS.join(' / ') }, 400);
+        }
+        if (!collectionExists(db, collection)) return sendJson(req, res, { error: '集合不存在' }, 404);
+        if (skill) {
+          const found = findSkill(skillDir, skill);
+          if (!found) return sendJson(req, res, { error: '技能不存在：' + skill }, 400);
+          // 静默改归属会让「绑了但输出不对」变成排查半小时的谜，宁可报错。
+          if (found.kind !== kind) {
+            return sendJson(req, res, { error: '「' + found.name + '」是 ' + found.kind + ' 类技能，不能绑到 ' + kind }, 400);
+          }
+        }
+        setCollectionSkill(db, collection, kind, skill);
+        touch();
+        return sendJson(req, res, {
+          collection,
+          kind,
+          skill,
+          collections: collectionSummary(db).map((c) => ({
+            name: c.name,
+            tidySkill: c.tidySkill,
+            decomposeSkill: c.decomposeSkill
+          }))
+        });
       }
       // LLM 提供商设置：列表（打码）/ 保存（合并 key）/ 测试连接 / 预设 / 拉取模型。
       if (method === 'GET' && p === '/api/settings/llm') {
@@ -546,7 +741,7 @@ export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
         return sendJson(req, res, { path: target });
       }
 
-      const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore|tidy))?$/.exec(p);
+      const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore|tidy|decompose))?$/.exec(p);
       if (action) {
         const id = action[1];
         const asset = getAsset(db, id);
@@ -583,8 +778,26 @@ export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
           if (!asset.body) return sendJson(req, res, { error: '这条素材没有正文' }, 400);
           const provider = pickProvider(readLlmProviders(db));
           if (!provider) return sendJson(req, res, { error: '还没有可用的 LLM 提供商，请先在设置里配置' }, 400);
+          // 技能：带 skill 字段就是「这一次用这个」（'' = 基础规则），不带才用集合绑定的那个。
+          // 显式给了一个不存在的 id 返回 400：静默换成别的规则会骗人。
+          const tidyOpts = await readBody(req);
+          const explicit = Object.prototype.hasOwnProperty.call(tidyOpts, 'skill');
+          const wanted = String(tidyOpts.skill || '').trim();
+          let skill = null;
+          let skillMissing = '';
+          if (explicit) {
+            if (wanted) {
+              skill = findSkill(skillDir, wanted, 'tidy');
+              if (!skill) return sendJson(req, res, { error: '技能不存在或不是整理技能：' + wanted }, 400);
+            }
+          } else {
+            const bound = collectionSkill(db, asset.collection || '', 'tidy');
+            skill = findSkill(skillDir, bound, 'tidy');
+            // 集合绑的技能后来被删/改名：静默回退基础规则，但把缺失的 id 告诉前端。
+            if (!skill && bound) skillMissing = bound;
+          }
           try {
-            const result = await tidyBody(asset.body, provider);
+            const result = await tidyBody(asset.body, provider, { system: systemPromptFor(skill) });
             const updated = writeAsset(db, id, { bodyClean: result.bodyClean, updatedAt: localIso() });
             touch();
             return sendJson(req, res, {
@@ -592,10 +805,50 @@ export function createApi({ db, root, libraryDir, eagleDir, poolsDir }) {
               chunks: result.chunks,
               truncated: result.truncated,
               model: provider.model,
+              skill: skill ? skill.id : '',
+              skillName: skill ? skill.name : '',
+              skillMissing,
               asset: publicAsset(updated)
             });
           } catch (err) {
             return sendJson(req, res, { error: '整理失败：' + String((err && err.message) || err) }, 502);
+          }
+        }
+
+        if (method === 'POST' && action[2] === 'decompose') {
+          // 提示词拆解：原文留在 prompt，拆解写 promptDecomposed（可重跑，原文不丢）。
+          // 框架只来自技能，所以没绑拆解技能的集合直接拒绝 —— 不在代码里再抄一份兜底框架。
+          if (!asset.prompt) return sendJson(req, res, { error: '这条素材没有提示词' }, 400);
+          const bound = collectionSkill(db, asset.collection || '', 'decompose');
+          const skill = findSkill(skillDir, bound, 'decompose');
+          if (!skill) {
+            return sendJson(req, res, {
+              error: bound
+                ? '拆解技能「' + bound + '」已不存在，请到设置 → 技能里重新绑定'
+                : '这个集合还没有绑定拆解技能，请到设置 → 技能里选一个'
+            }, 400);
+          }
+          const provider = pickProvider(readLlmProviders(db));
+          if (!provider) return sendJson(req, res, { error: '还没有可用的 LLM 提供商，请先在设置里配置' }, 400);
+          // 空白的提示词是请求本身的问题，别让它落进 502「拆解失败」里冒充模型故障。
+          const promptText = String(asset.prompt || '').trim();
+          if (!promptText) return sendJson(req, res, { error: '这条素材的提示词是空的' }, 400);
+          if (promptText.length > PROMPT_LIMIT) {
+            return sendJson(req, res, { error: '提示词超过 ' + PROMPT_LIMIT + ' 字，拆解只处理单条提示词' }, 400);
+          }
+          try {
+            const result = await decomposePrompt(promptText, provider, buildDecomposeSystem(skill));
+            const updated = writeAsset(db, id, { promptDecomposed: result.decomposed, updatedAt: localIso() });
+            touch();
+            return sendJson(req, res, {
+              promptDecomposed: result.decomposed,
+              model: provider.model,
+              skill: skill.id,
+              skillName: skill.name,
+              asset: publicAsset(updated)
+            });
+          } catch (err) {
+            return sendJson(req, res, { error: '拆解失败：' + String((err && err.message) || err) }, 502);
           }
         }
 

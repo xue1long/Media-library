@@ -7,7 +7,7 @@
 ```bash
 npm install        # 只装 sharp（缩略图生成用）
 npm start          # http://127.0.0.1:7788
-run.bat            # 双击启动：起服务并打开浏览器（已经在跑就直接开）
+run.bat            # 双击 = 重启：先结束本仓库已在跑的实例，再起服务并打开浏览器
 npm test           # 后端接口与扫描的 12 个用例
 npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
 node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的提示词生图集（26,458 条）
@@ -22,7 +22,7 @@ node tools/fill-published.mjs --write    # 用平台接口补缺失的「发布�
 node tools/fetch-xhs-dates.mjs           # 老工具：只给库里已有小红书素材补发布时间（现由 tools/favorites 覆盖）
 node tools/fill-published.mjs --from-jsonl reports/xhs-dates-<日期>.jsonl --write  # 把采集到的日期写库（只补空）
 #   抖音缺失的发布时间用采集仓库（bilibili-subtitle-fetch）的 Playwright 读详情页「发布时间」，同样落 JSONL 再 --from-jsonl
-npm run sync:fav -- login                # 收藏夹同步（小红书/抖音）：首次扫码（登录态存 library/xhs-cookies.txt）
+npm run sync:fav -- login                # 收藏夹同步（小红书/抖音）：首次扫码（登录态存 .local/xhs-cookies.txt）
 npm run sync:fav -- all                  # 以后日常：无头采快照 + 按 origin.id 幂等入「视频转录」（见 tools/favorites/README.md）
 npm run sync:fav -- sync --no-details    # 只要元数据、不开详情页（快，且不容易撞验证码）
 npm run sync:fav -- sync --dry-run --limit 5   # 冒烟：只处理 5 条，不写库
@@ -45,10 +45,21 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 
 收藏夹同步是独立的可复用工具，在 `tools/favorites/`（自带说明书 `tools/favorites/README.md`）：`albums.json` 声明「哪个收藏夹 → 进哪个集合」，采集器在浏览器里截站点自己的列表接口响应落快照（抖音则直接读采集仓库的收藏产物），`sync.mjs` 只读快照做幂等入库。加一个收藏夹 = 加一条配置。
 
+**来源监控**（侧栏「来源监控」）：盯一个 **B站 UP 主空间**、一个**收藏夹**（B站 / 小红书 / 抖音），或 **Midjourney 探索榜**，服务端按间隔把新内容导进素材库。收藏夹从 `tools/favorites/albums.json` 里选（加一个收藏夹仍然是加一条配置）。UP 主空间首次会导历史投稿、之后只导水位之后的新视频；收藏夹按「库里有没有这个条目」判增，只给还没入过库的开详情页（每轮上限 50，超出的标 `index-only`）。榜单只有一个，集合写死 `MJ 社区样本`，一轮跑「采集 → 打标 → 只导样本」，已经在库的作业连图都不再重下（建议每 24 小时一轮，参考 `npm run collect:mj` 的手动等价入口）。B站 空间要 `.local/bili-cookies.txt`（`npm run sync:fav -- login --platform bilibili`）；小红书收藏夹要 `.local/xhs-cookies.txt`，巡检时会起一次 headless Chrome 采集；抖音收藏夹读采集仓库的产物（那份产物要你手动开着 Chrome 跑一次采集，所以抖音这条是半自动）；榜单不要登录态。服务关了就停，不装系统计划任务。命令行等价入口：`npm run watch:once -- --all`（见 `docs/adr/0017-watch-up-space.md`、`0021-watch-favorites.md`、`0022-watch-mj-board.md`）。
+
 打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游），
 词表来自 `pools/mj.json`（唯一真源，见 `docs/tagging-pools.md`）。
 
-端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`；池目录用 `POOLS_DIR`（默认 `./pools`）。
+端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`；池目录用 `POOLS_DIR`（默认 `./pools`）。登录态、浏览器档案、库快照在机器私有的 `.local/`（`PRIVATE_DIR` 可改），**不要**放进同步盘。
+
+**两台电脑共用一个库**（见 `docs/adr/0027-shared-library-on-onedrive.md`）：把库目录放进 OneDrive，每台机器在仓库根做一次目录联接指过去，然后只在一台上开着服务。
+
+```bat
+node tools/library-move.mjs --to "%OneDrive%\Atlas-library" --apply   :: 拷库 + 把 origin.path 改成相对 + 自检
+mklink /J "E:\002-素材收集\imge\library" "%OneDrive%\Atlas-library"     :: 每台机器各做一次
+```
+
+库里记的是相对路径，所以库可以整体搬家；但 SQLite 在同步盘上没有跨机锁——**两台机器同时开服务会丢改动**。服务启动时会把数据库快照到 `.local/backups/`，并在发现同步冲突副本或另一台机器的锁时告警。库文件夹要在 OneDrive 里设成「始终保留在此设备」，别对它用「释放空间」。
 
 不能用 `file://` 直接打开页面：数据在服务端。服务没起时页面会显示"本地服务未启动"。
 
@@ -58,8 +69,10 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 - `pools/`：集合 → 打标池（`pools.json` 清单 + 每池一个 JSON）；`docs/tagging-pools.md` 是契约
 - `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
 - `js/settings.js`：设置弹层（左菜单 / 右内容；LLM 提供商，密钥只存本机、接口打码）
-- `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读）
+- `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读)
+- `server/library-guard.mjs` + `tools/library-move.mjs`：库放同步盘时的防护（快照 / 冲突副本 / 跨机锁）与搬库工具
 - `tools/favorites/`：收藏夹同步（小红书 + 抖音；`cli.mjs` 入口 · `sync.mjs` 平台无关导入 · `platforms/` 平台差异 · `albums.json` 配置 · 自带 README）
 - `docs/adr/0004-server-backed-library.md`：为什么从浏览器 IndexedDB 改成服务端（取代 ADR 0003）
 - `docs/adr/0016-xhs-album-sync.md`：小红书专辑同步为什么必须走浏览器截接口（附 406/-104 的实测证据）
+- `docs/adr/0017-watch-up-space.md` / `0021-watch-favorites.md` / `0022-watch-mj-board.md`：来源监控为什么在服务端定时、为什么空间用水位而收藏夹/榜单用 origin.id 判增、榜单为什么算巡检的一步
 - `CONTEXT.md`：词表；`docs/`：素材管理架构与治理方案

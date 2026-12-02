@@ -98,8 +98,8 @@ test('产物补正文、本地封面优先、缺的下载、失败留占位', as
   assert.ok(tags.includes('B站') && tags.includes('网文写作') && tags.includes('案例拆解'));
 
   const origin = JSON.parse(bili.origin);
-  assert.equal(origin.path, path.join(libraryDir, 'gallery', 'bili'));
-  assert.ok(fs.existsSync(path.join(origin.path, origin.files[0])), '封面要落进库内');
+  assert.equal(origin.path, 'gallery/bili', 'origin.path 存相对库目录的路径（换机不失效）');
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, origin.files[0])), '封面要落进库内');
 
   const douyin = db.prepare("SELECT * FROM assets WHERE origin LIKE '%douyin:%'").get();
   assert.equal(douyin.status, 'ready');

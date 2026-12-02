@@ -146,10 +146,11 @@ function tagsOf(note, detail, baseTags, label) {
  * 返回对账报告；reportDir 非空且非 dry-run 时落 fav-sync-<平台>-<收藏夹>-<时间>.json。
  */
 export async function syncAlbum({
-  snapshotPath, libraryDir, album, platform, dryRun = false, backfill = false,
+  snapshotPath = null, snapshot = null, libraryDir, album, platform, dryRun = false, backfill = false,
   details = true, download = true, limit = 0, gap = 350, cookieFile = null,
   subtitles = false, subtitleGap = 800,
-  fetchDetail = null, fetchSubtitle = null, downloader = defaultDownloader, reportDir = null, now = new Date()
+  fetchDetail = null, fetchSubtitle = null, downloader = defaultDownloader, reportDir = null, now = new Date(),
+  onProgress = null
 } = {}) {
   const plat = platform || resolvePlatform(album && album.platform);
   if (!plat) throw new Error('未知平台：' + (album && album.platform));
@@ -159,7 +160,8 @@ export async function syncAlbum({
     tags: (album && Array.isArray(album.tags)) ? album.tags.map(String) : []
   };
 
-  const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+  // 快照可以来自文件（采集器产物），也可以直接给对象（监控巡检在内存里拼）。
+  const raw = snapshot || JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
   const { board, notes: allNotes } = normalizeSnapshot(raw);
   const boardId = board.id || String((album && album.source) || '');
   const notes = limit ? allNotes.slice(0, limit) : allNotes;
@@ -190,7 +192,7 @@ export async function syncAlbum({
   }
 
   const report = {
-    generatedAt: localIso(now), dryRun, snapshot: snapshotPath, platform: plat.id, album: cfg.name,
+    generatedAt: localIso(now), dryRun, snapshot: snapshotPath || '(memory)', platform: plat.id, album: cfg.name,
     board: { id: boardId, title: board.title || cfg.name, noteCount: board.noteCount },
     snapshotNotes: allNotes.length, processed: 0,
     imported: 0, updated: 0, unchanged: 0, skippedDeleted: 0,
@@ -200,6 +202,8 @@ export async function syncAlbum({
     missingFromSnapshot: [], countCheck: null
   };
   const batchId = plat.snapshotPrefix + '-' + slugOf(cfg.name) + '-' + localIso(now).slice(0, 10);
+  // 巡检拿它做「本轮新入」的标签筛选（打标脚本的 --batch），不另算一遍批次名。
+  report.importBatch = batchId;
   let blockedStreak = 0;
   let stopping = false;
 
@@ -283,11 +287,17 @@ export async function syncAlbum({
     const subtitleText = subtitle && subtitle.state === 'ok' ? subtitle.text : '';
     const body = subtitleText || note.body || (detail && detail.desc ? detail.desc : '');
     const source = plat.sourceUrl(note, boardId);
+    const boundary = { id: boardId, title: report.board.title, noteCount: board.noteCount };
+    // originSlot：这次同步代表哪种来源边界。收藏夹写 album、UP 巡检写 up，
+    // 一份素材可能同时被两边命中，各记各的槽位，不能互相清掉。
+    const slot = (album && album.originSlot) || 'album';
+    const extra = (album && album.originExtra) || {};
     const origin = {
       system: plat.system,
       id: originId,
       platform: plat.id,
-      album: { id: boardId, title: report.board.title, noteCount: board.noteCount },
+      ...extra,
+      [slot]: { ...(extra[slot] || {}), ...boundary },
       ...(note.token ? { token: note.token } : {}),
       boardUrl: plat.stableUrl(note, boardId),
       ...(subtitle ? { subtitle: { state: subtitle.state, lan: subtitle.lan || '', at: localIso(now) } } : {}),
@@ -296,8 +306,8 @@ export async function syncAlbum({
       thumbs: coverRel ? [coverRel] : [],
       missing: false
     };
-    // 重跑时保住上一轮已经拿到的字幕状态，否则 origin 每次都会被重写掉。
-    if (!origin.subtitle && current && current.origin && current.origin.subtitle) origin.subtitle = current.origin.subtitle;
+    // 与库里已有的 origin 合并：这一轮没管的键（字幕状态、另一种来源边界）原样保留。
+    if (current && current.origin) Object.assign(origin, { ...current.origin, ...origin });
 
     if (existing) {
       const dirty = new Set(current.dirty || []);
@@ -376,6 +386,9 @@ export async function syncAlbum({
     transaction(db, () => insertAsset(db, row));
     known.set(originId, { id: row.id, title: row.title, deletedAt: null });
     report.imported += 1;
+    if (onProgress && report.processed % 10 === 0) {
+      onProgress({ seen: notes.length, total: allNotes.length, processed: report.processed, imported: report.imported, updated: report.updated });
+    }
     if (report.processed % 25 === 0) {
       console.log('进度 ' + report.processed + '/' + notes.length + '（新增 ' + report.imported + '，更新 ' + report.updated + '，未变 ' + report.unchanged + '，详情失败 ' + report.detailFailed.length + '）');
     }

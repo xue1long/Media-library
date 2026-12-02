@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDb } from './db.mjs';
 import { seedFromPrototype } from './seed.mjs';
 import { createApi } from './api.mjs';
+import { startWatcher } from './watch.mjs';
+import { snapshotLibrary, warnConflictCopies, warnOtherWriter } from './library-guard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -53,19 +55,44 @@ function serveStatic(req, res, root) {
   fs.createReadStream(file).pipe(res);
 }
 
+// 后台任务（监控巡检）抛出来的异常不该静默带走整个服务；记日志、继续跑。
+process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
+process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
+
 export function startServer({
   port = Number(process.env.PORT || 7788),
   host = process.env.HOST || '127.0.0.1',
   root = ROOT,
   libraryDir = process.env.LIB_DIR || path.join(ROOT, 'library'),
+  // 机器私有：登录态、Playwright 档案、数据库快照。不进同步盘——两台机器共用一份 cookie 会和浏览器打架。
+  privateDir = process.env.PRIVATE_DIR || path.join(ROOT, '.local'),
   eagleDir = process.env.EAGLE_LIB || 'E:\\学龙.library',
   poolsDir = process.env.POOLS_DIR || path.join(root, 'pools'),
-  seed = true
+  skillsDir = '',
+  seed = true,
+  watch = true
 } = {}) {
   fs.mkdirSync(libraryDir, { recursive: true });
+  fs.mkdirSync(path.join(privateDir, 'browser'), { recursive: true });
   const db = openDb(libraryDir);
+  // 防护只对真库有意义；测试起的是临时库，不该往本机 .local 里写快照和锁。
+  const guarded = !process.env.NODE_TEST_CONTEXT;
+  if (guarded) {
+    warnConflictCopies(libraryDir);
+    snapshotLibrary(db, libraryDir, privateDir);
+  }
+  const releaseLock = guarded ? warnOtherWriter(libraryDir) : () => {};
   const seedResult = seed ? seedFromPrototype(db, root) : { seeded: 0, skipped: true };
-  const api = createApi({ db, root, libraryDir, eagleDir, poolsDir });
+  const api = createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir });
+  // 来源监控的定时器：每分钟看一次有没有到点的监控对象。WATCH=0 可关掉（测试/离线时）。
+  const watching = (watch && process.env.WATCH !== '0')
+    ? startWatcher({
+      libraryDir,
+      cookieFile: path.join(privateDir, 'bili-cookies.txt'),
+      xhsCookieFile: path.join(privateDir, 'xhs-cookies.txt'),
+      onLog: (entry) => console.log('[watch]', JSON.stringify(entry))
+    })
+    : null;
 
   const server = http.createServer((req, res) => {
     api(req, res).then((handled) => {
@@ -82,6 +109,14 @@ export function startServer({
     server.listen(port, host, () => {
       server.removeListener('error', reject);
       const actual = server.address().port;
+      // 服务自己声明身份：run.bat 的「重启」靠这个文件认出本仓库的实例（见 tools/restart.mjs）。
+      // 按端口一个文件，所以同库多开（历史上就发生过）也能被一次清掉。
+      const pidFile = path.join(libraryDir, '.server-' + actual + '.pid');
+      try {
+        fs.writeFileSync(pidFile, JSON.stringify({
+          pid: process.pid, port: actual, url: 'http://' + host + ':' + actual, startedAt: new Date().toISOString()
+        }));
+      } catch { /* 写不进去不挡启动，最多是重启时认不出来 */ }
       resolve({
         server,
         db,
@@ -90,7 +125,13 @@ export function startServer({
         libraryDir,
         seedResult,
         close: () => new Promise((done) => {
-          server.close(() => { try { db.close(); } catch {} done(); });
+          if (watching) watching.stop();
+          server.close(() => {
+            try { db.close(); } catch {}
+            try { fs.rmSync(pidFile, { force: true }); } catch {}
+            try { releaseLock(); } catch {}
+            done();
+          });
         })
       });
     });

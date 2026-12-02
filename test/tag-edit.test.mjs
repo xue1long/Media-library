@@ -77,3 +77,29 @@ test('平铺池（无轴）：普通多选切换', () => {
   assert.deepEqual(Array.from(TE.nextTags(flat, ['a'], '', 'b')), ['a', 'b']);
   assert.deepEqual(Array.from(TE.nextTags(flat, ['a', 'b'], '', 'b')), ['a']);
 });
+
+// AI 生图参考那种多轴分组池（S/B/U/M/J）：除平台外都是普通多选，点一下必须真的换标签。
+const aiPool = {
+  tags: ['摄影', '插画', '人像·自拍', '产品', '社交媒体帖子', '电商主图', 'Imge-2', '参考'],
+  axes: {
+    '摄影': 'S', '插画': 'S', '人像·自拍': 'B', '产品': 'B',
+    '社交媒体帖子': 'U', '电商主图': 'U', 'Imge-2': 'M', '参考': 'J'
+  },
+  parents: {}
+};
+
+test('多轴分组池：S/B/U/M 点选真的切换（不再是静默无操作）', () => {
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['摄影'], 'S', '插画')), ['摄影', '插画']);
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['摄影', '插画'], 'S', '插画')), ['摄影']);
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['摄影'], 'U', '电商主图')), ['摄影', '电商主图']);
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['人像·自拍'], 'B', '产品')), ['人像·自拍', '产品']);
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['摄影'], 'M', 'Imge-2')), ['摄影', 'Imge-2']);
+  // 平台在多轴池里同样只读
+  assert.deepEqual(Array.from(TE.nextTags(aiPool, ['摄影'], 'P', '插画')), ['摄影']);
+});
+
+test('多轴分组池：同轴候选按该轴过滤', () => {
+  assert.deepEqual(Array.from(TE.candidates(aiPool, ['摄影'], 'B')).sort(), ['产品', '人像·自拍'].sort());
+  assert.deepEqual(Array.from(TE.candidates(aiPool, [], 'S')).sort(), ['摄影', '插画'].sort());
+  assert.deepEqual(Array.from(TE.candidates(aiPool, [], 'J')), ['参考']);
+});

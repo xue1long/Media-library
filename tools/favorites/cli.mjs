@@ -22,10 +22,11 @@ const XHS_COLLECT = path.join(HERE, 'collect', 'xhs.py');
 const BILI_LOGIN = path.join(HERE, 'collect', 'bili_login.py');
 const DOUYIN_SOURCE = process.env.DOUYIN_FAVORITES
   || path.join('E:\\002-素材收集\\bilibili-subtitle-fetch', 'data', 'douyin_favorites.json');
-/** 各平台的登录态文件：小红书和 B站 各一个，两者互不相干。 */
+/** 各平台的登录态文件：小红书和 B站 各一个，两者互不相干。放机器私有目录（服务端也读这里）。 */
+const PRIVATE_DIR = process.env.PRIVATE_DIR || path.join(ROOT, '.local');
 const COOKIE_FILES = {
-  xiaohongshu: path.join(ROOT, 'library', 'xhs-cookies.txt'),
-  bilibili: path.join(ROOT, 'library', 'bili-cookies.txt')
+  xiaohongshu: path.join(PRIVATE_DIR, 'xhs-cookies.txt'),
+  bilibili: path.join(PRIVATE_DIR, 'bili-cookies.txt')
 };
 
 const argv = process.argv.slice(2);

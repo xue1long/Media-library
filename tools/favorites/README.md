@@ -12,7 +12,7 @@ platforms/douyin 读采集仓库产物 ┼─► 快照 JSON ─► sync.mjs ─
 ## 一次跑通
 
 ```bash
-npm run sync:fav -- login      # 只用小红书时：扫码一次，登录态写回 library/xhs-cookies.txt
+npm run sync:fav -- login      # 只用小红书时：扫码一次，登录态写回 .local/xhs-cookies.txt
 npm run sync:fav -- all        # 以后：采快照 + 入库。日常就这一条
 npm run sync:fav -- collect    # 只采快照
 npm run sync:fav               # 只入库（不碰浏览器）
@@ -70,7 +70,7 @@ B站忘了 fid 的话：`GET https://api.bilibili.com/x/v3/fav/folder/created/li
 
 `--subtitles` 会为每条视频走三步：`x/web-interface/view` 取 `cid` → `x/player/v2` 取字幕清单 → 下字幕 JSON 拼成纯文本。
 
-- **必须登录**：匿名时 `/x/player/v2` 的 `subtitles` 是空的（`allow_submit: false`）。登录态从 `library/bili-cookies.txt` 读，用 `login --platform bilibili` 从一个已登录的 Chrome profile 导出。
+- **必须登录**：匿名时 `/x/player/v2` 的 `subtitles` 是空的（`allow_submit: false`）。登录态从 `.local/bili-cookies.txt` 读，用 `login --platform bilibili` 从一个已登录的 Chrome profile 导出。
 - **只给没有正文的素材抓**：已经有 `body` 的一律跳过——老数据里那份 AI 摘要不会被字幕顶掉，人工写的更不会。
 - 正文来源顺序：字幕原文 > 列表简介 > 详情页简介（三者都只在 `body` 为空时才填）。
 - 断点续跑：拿到就写 `origin.subtitle.state = 'ok'`，重跑直接跳过。撞 `-412/-509/-799` 连续 4 次整体停手。
@@ -124,7 +124,7 @@ tools/favorites/
 | 抖音报「找不到收藏产物」 | 先用采集仓库跑一次 `node scripts/douyin_favorites_collect.mjs`；或用 `DOUYIN_FAVORITES=<文件>` 指过去 |
 | 抖音封面下载失败 | `cover_url` 带签名会过期，重新采一次产物再同步 |
 | `起不来 Python` | `pip install playwright`（用 `channel=chrome` 复用本机 Chrome，不必 `playwright install`） |
-| Chrome 占用了 profile | 登录态 profile 在 `library/browser/xhs-login`，同时只能开一个 |
+| Chrome 占用了 profile | 登录态 profile 在 `.local/browser/xhs-login`，同时只能开一个 |
 
 ## 为什么小红书必须开浏览器
 

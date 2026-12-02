@@ -20,6 +20,9 @@
 //
 // `--only-missing D`：只挑没有该轴标签的素材，且**只并入该轴**（旧 P/A/A2/池外标签原样保留），
 // 供「已有域、缺形态」的补标使用；`无关内容` 按定义无形态，不参与，单独计数。
+//
+// `--merge`：只替换/补上 A/A2/D 三个内容轴，平台标签与导入标签原样保留；判不出域时整条不动。
+// 巡检里的「入库即打标」用它——那条路不允许冲掉别人的标签。
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -50,6 +53,7 @@ const cfg = {
   free: flag('free'),
   topics: flag('topics'),
   noVision: flag('no-vision'),
+  merge: flag('merge'),
   rejudge: flag('rejudge'),
   replaceTopic: opt('replace-topic', ''),
   lacksTopic: flag('lacks-topic'),
@@ -373,22 +377,29 @@ async function classifyWithLlm(row) {
   const platformTag = platformTagOf(row);
   picked = picked.filter((t) => (byName.get(t) || {}).axis !== 'P');
   if (platformTag) picked.unshift(platformTag);
-  // 模型一个域都没给（典型：已失效/纯数字/无信息）→ 无关内容独占，不附平台。
-  if (!picked.some((t) => (byName.get(t) || {}).axis === 'A')) {
-    return { tags: [T('无关内容')], domain: '无关内容', subs: [], form: '' };
-  }
   const domainTags = picked.filter((t) => (byName.get(t) || {}).axis === 'A');
   const dom = domainTags[0] || '';
+  // 模型一个域都没给（典型：已失效/纯数字/无信息）→ 无关内容独占，不附平台。
+  if (!dom) {
+    // --merge（巡检入库即打标）：判不出就整条不动，不把既有标签也清掉。
+    if (cfg.merge) return { tags: JSON.parse(row.tags || '[]'), domain: '', subs: [], form: '' };
+    return { tags: [T('无关内容')], domain: '无关内容', subs: [], form: '' };
+  }
   // 子主题必须属于所选域：跨域的直接丢弃（模型偶尔会给对不上的子主题）。
   const kept = picked.filter((t) => {
     const e = byName.get(t);
     return !e || e.axis !== 'A2' || !dom || e.parent === dom;
   });
   const subs = kept.filter((t) => (byName.get(t) || {}).axis === 'A2');
-  return { tags: kept, domain: dom, subs, form: '' };
+  if (!cfg.merge) return { tags: kept, domain: dom, subs, form: '' };
+  // 只换内容轴：平台标签、导入标签、其它轴原样保留。
+  const old = JSON.parse(row.tags || '[]');
+  const rest = old.filter((t) => !CONTENT_AXES.has((byName.get(t) || {}).axis));
+  return { tags: [...new Set([...rest, ...kept])], domain: dom, subs, form: '' };
 }
 
 /* ── 只补内容形态（--only-missing D）────────────────────────────── */
+const CONTENT_AXES = new Set(['A', 'A2', 'D']);
 const FORM_SET = new Set(pool.entries.filter((e) => e.axis === 'D').map((e) => e.name));
 const FORM_HINTS = {
   '实操教程': '手把手教做法、步骤、保姆级、从 0 到 1、演示操作过程',

@@ -24,11 +24,18 @@
     add: document.getElementById('llmAdd'),
     test: document.getElementById('llmTest'),
     del: document.getElementById('llmDelete'),
-    close: document.getElementById('settingsClose')
+    close: document.getElementById('settingsClose'),
+    skillList: document.getElementById('skillList'),
+    skillBind: document.getElementById('skillBind'),
+    skillStatus: document.getElementById('skillStatus')
   };
   var providers = [];
   var presets = [];
   var currentId = null;
+  // 技能只读：文件在 skill/ 里手写，这里只做发现 + 按集合绑定（见 docs/body-tidy.md）。
+  var skills = [];
+  var skillErrors = [];
+  var skillCollections = [];
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -139,17 +146,88 @@
     renderList();
   }
 
+  function setSkillStatus(msg, kind) {
+    els.skillStatus.textContent = msg || '';
+    els.skillStatus.className = 'llm-status' + (kind ? ' is-' + kind : '');
+  }
+
+  var SKILL_KINDS = [
+    { id: 'tidy', label: '整理技能（正文）', empty: '基础规则' },
+    { id: 'decompose', label: '拆解技能（提示词）', empty: '未绑定（不能拆解）' }
+  ];
+
+  /** 一类技能的一行绑定：选项只列同类技能，绑定指向的缺失文件做成 disabled 标记。 */
+  function skillRow(name, kind, current, emptyLabel) {
+    var list = skills.filter(function (s) { return s.kind === kind; });
+    var known = list.some(function (s) { return s.id === current; });
+    return '<label class="skill-bind-row"><span title="' + esc(name) + '">' + esc(name) + '</span>' +
+      '<select data-skill-bind="' + esc(name) + '" data-skill-kind="' + esc(kind) + '">' +
+      '<option value=""' + (current ? '' : ' selected') + '>' + esc(emptyLabel) + '</option>' +
+      list.map(function (s) {
+        return '<option value="' + esc(s.id) + '"' + (s.id === current ? ' selected' : '') + '>' + esc(s.name) + '</option>';
+      }).join('') +
+      (current && !known ? '<option value="' + esc(current) + '" disabled>' + esc(current) + '（缺失）</option>' : '') +
+      '</select></label>';
+  }
+
+  function renderSkills() {
+    els.skillList.innerHTML = (skills.length ? skills.map(function (s) {
+      return '<div class="llm-item"><b>' + esc(s.name) +
+        ' <span class="skill-kind">' + (s.kind === 'decompose' ? '拆解' : '整理') + '</span></b>' +
+        '<span>' + esc(s.description || s.id) + '</span>' +
+        '<pre class="skill-rule">' + esc(String(s.rules || '').slice(0, 160)) + '</pre></div>';
+    }).join('') : '<p class="side-empty">skill/ 里还没有技能。放一个 .md 文件进去，front matter 写 name 与 description。</p>') +
+      skillErrors.map(function (e) {
+        return '<p class="llm-status is-error">' + esc(e.file) + '：' + esc(e.error) + '</p>';
+      }).join('');
+
+    els.skillBind.innerHTML = skillCollections.length ? SKILL_KINDS.map(function (k) {
+      return '<p class="skill-group">' + esc(k.label) + '</p>' + skillCollections.map(function (c) {
+        return skillRow(c.name, k.id, k.id === 'decompose' ? c.decomposeSkill : c.tidySkill, k.empty);
+      }).join('');
+    }).join('') : '<p class="side-empty">还没有集合。</p>';
+  }
+
+  function saveSkillBinding(select) {
+    var collection = select.getAttribute('data-skill-bind');
+    var kind = select.getAttribute('data-skill-kind') || 'tidy';
+    var skill = select.value;
+    setSkillStatus('保存中…');
+    api('/api/skills', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection: collection, skill: skill, kind: kind })
+    }).then(function (data) {
+      skillCollections = data.collections || skillCollections;
+      renderSkills();
+      setSkillStatus('已保存：' + collection + ' · ' + (kind === 'decompose' ? '拆解' : '整理') + ' → ' + (skill || '未绑定'), 'ok');
+      // 详情面板的技能下拉读的是 store 里那份缓存，绑完就地刷新，不用整页重载。
+      if (window.AtlasStore && window.AtlasStore.loadSkills) window.AtlasStore.loadSkills();
+    }).catch(function (err) {
+      setSkillStatus('保存失败：' + err.message, 'error');
+    });
+  }
+
   function load() {
     return Promise.all([
       api('/api/settings/llm').catch(function (err) {
         setStatus('读取失败：' + err.message, 'error');
         return { providers: [] };
       }),
-      api('/api/settings/llm/presets').catch(function () { return { presets: [] }; })
+      api('/api/settings/llm/presets').catch(function () { return { presets: [] }; }),
+      // 技能读的是磁盘上的 skill/ 目录，每次打开都重扫：改完 markdown 立刻见。
+      api('/api/skills').catch(function (err) {
+        setSkillStatus('技能读取失败：' + err.message, 'error');
+        return { skills: [], errors: [], collections: [] };
+      })
     ]).then(function (out) {
       providers = out[0].providers || [];
       presets = out[1].presets || [];
+      skills = out[2].skills || [];
+      skillErrors = out[2].errors || [];
+      skillCollections = out[2].collections || [];
       renderPresets();
+      renderSkills();
       var def = providers.find(function (p) { return p.is_default; }) || providers[0] || null;
       select(currentId && providers.some(function (p) { return p.id === currentId; }) ? currentId : (def && def.id));
       applyHint();
@@ -258,6 +336,11 @@
   els.list.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-llm]');
     if (btn) select(btn.getAttribute('data-llm'));
+  });
+
+  els.skillBind.addEventListener('change', function (e) {
+    var sel = e.target.closest('[data-skill-bind]');
+    if (sel) saveSkillBinding(sel);
   });
 
   els.close.addEventListener('click', close);

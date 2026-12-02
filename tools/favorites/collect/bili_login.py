@@ -19,7 +19,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-DEFAULT_OUT = ROOT / "library" / "bili-cookies.txt"
+# 机器私有：登录态放 .local，不进同步盘（与 server/index.mjs 的 PRIVATE_DIR 同口径）。
+DEFAULT_OUT = ROOT / ".local" / "bili-cookies.txt"
 DEFAULT_PROFILE = Path("E:/002-素材收集/bilibili-subtitle-fetch/.chrome-bilibili")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")

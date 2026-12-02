@@ -439,3 +439,27 @@ test('种子素材的提示词、署名与授权不会被字段契约吞掉', as
     await seeded.close();
   }
 });
+
+test('来源监控：Midjourney 探索榜只有一个，来源与集合由服务端定', async () => {
+  const added = await json('/api/watch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'board', platform: 'midjourney', collection: '随便什么', intervalHours: 24 })
+  });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.target.kind, 'board');
+  assert.equal(added.body.target.platform, 'midjourney');
+  assert.equal(added.body.target.sourceId, 'mj-explore');
+  assert.equal(added.body.target.collection, 'MJ 社区样本', '集合写死，页面传的不认');
+  assert.equal(added.body.target.intervalHours, 24);
+
+  const dup = await json('/api/watch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'board' })
+  });
+  assert.equal(dup.status, 409, '榜只有一个，重复添加要拦下');
+
+  // 收拾干净：别让 60 秒后的定时器真的去联网采一轮。
+  await json('/api/watch/' + added.body.target.id, { method: 'DELETE' });
+});

@@ -48,5 +48,28 @@ test('文件大小：降序大在前', () => {
 });
 
 test('每个字段都有默认方向', () => {
-  assert.deepEqual(V.SORT_DEFAULT_DIR, { updated: 'desc', published: 'desc', created: 'desc', name: 'asc', size: 'desc', rating: 'desc' });
+  assert.deepEqual(V.SORT_DEFAULT_DIR, {
+    updated: 'desc', published: 'desc', created: 'desc', name: 'asc', size: 'desc', rating: 'desc',
+    ext: 'asc', status: 'asc'
+  });
+});
+
+test('格式按字母排；状态按「能用 → 不能用」排，不是按文案拼音', () => {
+  const files = [asset('md', { ext: 'MD' }), asset('jpg', { ext: 'JPG' })];
+  assert.deepEqual(ids(V.sortAssets(files, 'ext', 'asc')), ['jpg', 'md']);
+
+  const states = [
+    asset('err', { status: 'error' }),
+    asset('ready', { status: 'ready' }),
+    asset('idx', { status: 'index-only' }),
+    asset('none')
+  ];
+  assert.deepEqual(ids(V.sortAssets(states, 'status', 'asc')), ['ready', 'none', 'idx', 'err']);
+});
+
+test('拖列：插到目标列前面/后面，非法列名原样返回', () => {
+  assert.deepEqual(V.moveColumn(['a', 'b', 'c'], 'c', 'a', false), ['c', 'a', 'b']);
+  assert.deepEqual(V.moveColumn(['a', 'b', 'c'], 'a', 'b', true), ['b', 'a', 'c']);
+  assert.deepEqual(V.moveColumn(['a', 'b'], 'x', 'a', false), ['a', 'b']);
+  assert.deepEqual(V.moveColumn(['a', 'b'], 'a', 'a', false), ['a', 'b']);
 });

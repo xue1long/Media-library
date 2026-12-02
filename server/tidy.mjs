@@ -17,6 +17,16 @@ export const TIDY_SYSTEM_PROMPT = [
 export const CHUNK_LIMIT = 12000;
 export const MAX_CHUNKS = 4;
 
+/**
+ * 技能是追加、不是替换：基础规则在前且不可被覆盖（冲突时以基础规则为准）。
+ * 技能为空 = 与没有技能系统时完全一样。
+ */
+export function systemPromptFor(skill) {
+  const rules = String((skill && skill.rules) || '').trim();
+  if (!rules) return TIDY_SYSTEM_PROMPT;
+  return TIDY_SYSTEM_PROMPT + '\n\n本次额外要求（与上面的规则同时遵守；与上面冲突时以上面的规则为准）：\n' + rules;
+}
+
 /** 选提供商：优先默认，其次第一个能用的（有 base_url 和 model）。 */
 export function pickProvider(providers) {
   const list = (Array.isArray(providers) ? providers : []).filter(function (p) {
@@ -60,13 +70,13 @@ export function splitBody(text, opts) {
   return { chunks: chunks, truncated: cut };
 }
 
-/** 每块的提示：多块时告诉模型这是第几块，避免它替别块做总结。 */
-export function buildMessages(chunk, index, total) {
+/** 每块的提示：多块时告诉模型这是第几块，避免它替别块做总结。system 为空用基础规则。 */
+export function buildMessages(chunk, index, total, system) {
   const head = total > 1
     ? '这是原文的第 ' + (index + 1) + '/' + total + ' 部分，只整理这一部分。\n\n'
     : '';
   return [
-    { role: 'system', content: TIDY_SYSTEM_PROMPT },
+    { role: 'system', content: system || TIDY_SYSTEM_PROMPT },
     { role: 'user', content: head + String(chunk || '') }
   ];
 }
@@ -124,13 +134,14 @@ export async function callChat(provider, messages, opts) {
   return out;
 }
 
-/** 整理一段正文：切块 → 逐块调用 → 按顺序拼接。 */
+/** 整理一段正文：切块 → 逐块调用 → 按顺序拼接。opts.system 可带技能追加后的系统提示词。 */
 export async function tidyBody(text, provider, opts) {
   const parts = splitBody(text, opts);
   if (!parts.chunks.length) throw new Error('正文是空的');
+  const system = (opts && opts.system) || TIDY_SYSTEM_PROMPT;
   const out = [];
   for (let i = 0; i < parts.chunks.length; i++) {
-    out.push(await callChat(provider, buildMessages(parts.chunks[i], i, parts.chunks.length), opts));
+    out.push(await callChat(provider, buildMessages(parts.chunks[i], i, parts.chunks.length, system), opts));
   }
   let bodyClean = out.join('\n\n');
   if (parts.truncated) {

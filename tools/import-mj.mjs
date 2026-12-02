@@ -57,7 +57,7 @@ function copyInto(srcFile, dstFile) {
 }
 
 export async function importMj({
-  mjRoot, libraryDir, dryRun = false, now = new Date(), reportDir = null
+  mjRoot, libraryDir, dryRun = false, now = new Date(), reportDir = null, samplesOnly = false
 } = {}) {
   const mj = path.resolve(mjRoot);
   const exploreDir = path.join(mj, 'public', 'explore');
@@ -70,7 +70,8 @@ export async function importMj({
   const license = (explore.source && explore.source.license) || '已获许可，可分发（署名 + 回链原站）';
 
   const itemsDir = path.join(mj, 'data', 'materials', 'items');
-  const itemFiles = fs.existsSync(itemsDir)
+  // samplesOnly：来源监控只管被监控的榜，不去碰自己写的「我的素材」。
+  const itemFiles = !samplesOnly && fs.existsSync(itemsDir)
     ? fs.readdirSync(itemsDir).filter((f) => f.endsWith('.json'))
     : [];
   const materials = [];
@@ -299,7 +300,7 @@ export async function importMj({
 
   if (!dryRun) {
     ensureCollection(db, SAMPLE_COLLECTION);
-    ensureCollection(db, MATERIAL_COLLECTION);
+    if (!samplesOnly) ensureCollection(db, MATERIAL_COLLECTION);
   }
 
   for (const job of jobs) {

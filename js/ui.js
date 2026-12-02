@@ -65,7 +65,13 @@
   }
 
   // 排序 = 字段 + 方向（方向对所有字段通用）；字段值为空（如未回填的发布时间）永远垫底。
-  var SORT_DEFAULT_DIR = { updated: 'desc', published: 'desc', created: 'desc', name: 'asc', size: 'desc', rating: 'desc' };
+  var SORT_DEFAULT_DIR = {
+    updated: 'desc', published: 'desc', created: 'desc', name: 'asc', size: 'desc', rating: 'desc',
+    ext: 'asc', status: 'asc'
+  };
+
+  // 状态按「能用 → 不能用」排，不是按文案拼音：ready → 仅索引 → 转码中 → 预览失败。
+  var STATUS_RANK = { ready: 0, 'index-only': 1, processing: 2, error: 3 };
 
   var SORT_GET = {
     updated: function (a) { return parseDate(a.updatedAt); },
@@ -73,7 +79,9 @@
     created: function (a) { return parseDate(a.createdAt); },
     name: function (a) { return a.title; },
     size: function (a) { return a.bytes; },
-    rating: function (a) { return a.rating || 0; }
+    rating: function (a) { return a.rating || 0; },
+    ext: function (a) { return a.ext || null; },
+    status: function (a) { return STATUS_RANK[a.status] == null ? STATUS_RANK.ready : STATUS_RANK[a.status]; }
   };
 
   function sortAssets(list, field, dir) {
@@ -86,6 +94,14 @@
       // 评分同分时保持旧的「最近更新在前」，其余字段同值维持原序。
       return c ? c * sign : (field === 'rating' ? parseDate(b.updatedAt) - parseDate(a.updatedAt) : 0);
     });
+  }
+
+  /** 把 from 列挪到 to 列前面/后面（拖列头用的）；名称列固定，不在 cols 里。 */
+  function moveColumn(cols, from, to, after) {
+    if (from === to || cols.indexOf(from) === -1 || cols.indexOf(to) === -1) return cols.slice();
+    var next = cols.filter(function (k) { return k !== from; });
+    next.splice(after ? next.indexOf(to) + 1 : next.indexOf(to), 0, from);
+    return next;
   }
 
   function toast(msg, kind) {
@@ -130,7 +146,9 @@
     versionList: versionList,
     relatedAssets: relatedAssets,
     SORT_DEFAULT_DIR: SORT_DEFAULT_DIR,
+    SORT_GET: SORT_GET,
     sortAssets: sortAssets,
+    moveColumn: moveColumn,
     toast: toast,
     copyText: copyText,
     legacyCopy: legacyCopy

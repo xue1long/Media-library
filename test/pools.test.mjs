@@ -144,3 +144,23 @@ test('只并一个轴：替换该轴旧值、其它轴原样、判不出时不�
   assert.deepEqual(mergeAxisTag(pool, ['B站', '实操教程'], 'D', ''), ['B站', '实操教程'], '判不出时整组不动');
   assert.deepEqual(old, ['B站', '网文写作'], '不应改动传入数组');
 });
+
+// 真池文件的契约：加轴不改词、不造层级（ADR 0020）。这里直接读仓库里的 pools/ai-image.json。
+// 注意池文件是可写数据（现场新建标签会追加到末尾且不带 axis），所以只钉「有轴的那一批」。
+test('AI 生图参考池：48 个已归轴的标签全在，五轴计数固定，且不是三层（没有 parent）', () => {
+  const pool = JSON.parse(fs.readFileSync(new URL('../pools/ai-image.json', import.meta.url), 'utf8'));
+  assert.equal(pool.name, 'AI 生图参考');
+  assert.ok(pool.tags.length >= 48, '这轮治理一个标签都不该删');
+
+  const withAxis = pool.tags.filter((t) => t.axis);
+  const byAxis = {};
+  for (const tag of withAxis) {
+    assert.ok(['S', 'B', 'U', 'M', 'J'].includes(tag.axis), '轴只能是 S/B/U/M/J：' + tag.name);
+    byAxis[tag.axis] = (byAxis[tag.axis] || 0) + 1;
+  }
+  // 数字写死：轴归属变了说明词表被改过，应该有人明确改这个断言。
+  assert.deepEqual(byAxis, { S: 16, B: 12, U: 15, M: 2, J: 3 });
+  assert.ok(pool.tags.every((t) => t.parent === undefined), '平铺分组不是三层，不该有 parent');
+  assert.equal(new Set(pool.tags.map((t) => t.name)).size, pool.tags.length, '标签名不重复');
+  assert.ok(pool.tags.every((t) => Number.isFinite(t.sort_order)), '每个标签要有 sort_order（候选顺序）');
+});
