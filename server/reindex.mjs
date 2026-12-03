@@ -56,6 +56,11 @@ export function reindexLibrary(db, libraryDir, { dryRun = false } = {}) {
       ? { ...meta.origin, path: relInside(meta.origin.path) }
       : { system: 'upload', id, path: itemRelDir(id), file: original, missing: false };
 
+    // 缩略图状态：自生成的 thumb.webp、迁移带进来的 thumb-<原名>、老布局的 origin.thumbs 都算有图。
+    const hasThumb = files.some((f) => THUMB_RE.test(f))
+      || (Array.isArray(origin.thumbs) && origin.thumbs.length > 0)
+      || Boolean(origin.thumb && files.includes(path.basename(origin.thumb)));
+
     return {
       id,
       title: String(meta.title || base || id),
@@ -90,7 +95,7 @@ export function reindexLibrary(db, libraryDir, { dryRun = false } = {}) {
       frames: Array.isArray(meta.frames) ? meta.frames : [],
       src: meta.src ?? null,
       colour: meta.colour ?? null,
-      thumb: files.some((f) => THUMB_RE.test(f)) ? 'ready' : meta.thumb || (type === 'video' ? 'video' : 'none'),
+      thumb: hasThumb ? 'ready' : meta.thumb || (type === 'video' ? 'video' : 'none'),
       origin,
       importBatch: meta.importBatch ?? null,
       rating: Number(meta.rating) || 0,

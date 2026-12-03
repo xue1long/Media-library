@@ -77,6 +77,27 @@ test('只凭磁盘重建索引：素材、正文、集合、编号、回收站�
   fs.rmSync(lib, { recursive: true, force: true });
 });
 
+test('有来源缩略图（thumb-<原名>）就要标 ready，否则前端不取图', () => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
+  ensureLayout(lib);
+  // 迁移进来的素材：封面 + thumb-<原名>.jpg，缩略图不是自生成的 thumb.webp
+  makeItem(lib, 'AW-0020', {
+    meta: {
+      title: '带来源缩略图的',
+      origin: { system: 'bili', id: 'bilibili:BVx', platform: 'bilibili', thumbs: ['thumb-pic.png'] }
+    }
+  });
+  fs.writeFileSync(path.join(itemDir(lib, 'AW-0020'), 'thumb-pic.png'), 'thumb');
+  makeItem(lib, 'AW-0021', { meta: { title: '没有封面的' } });
+
+  reindex(lib);
+  const db = openDb(lib);
+  assert.equal(getAsset(db, 'AW-0020').thumb, 'ready', '有来源缩略图 = 有图，前端才会去 /api/thumb');
+  assert.equal(getAsset(db, 'AW-0021').thumb, 'none', '真没封面的才留 none');
+  db.close();
+  fs.rmSync(lib, { recursive: true, force: true });
+});
+
 test('再跑一遍是幂等的（没有变化就不重写）', () => {
   const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
   ensureLayout(lib);
