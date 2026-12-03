@@ -6,7 +6,11 @@ import { scanEagle } from '../server/scan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const libraryDir = process.env.LIB_DIR || path.join(root, 'library');
-const eagleDir = process.env.EAGLE_LIB || 'E:\\学龙.library';
+const eagleDir = process.env.EAGLE_LIB;
+if (!eagleDir) {
+  console.error('没有配置 Eagle 库目录。用法：\n  EAGLE_LIB=<Eagle 库路径> node tools/scan.mjs');
+  process.exit(1);
+}
 
 const db = openDb(libraryDir);
 const report = await scanEagle(db, eagleDir);

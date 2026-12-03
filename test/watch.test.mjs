@@ -395,7 +395,7 @@ test('抖音收藏夹：产物文件不在就报错；产物过期照样入库�
     process.env.DOUYIN_FAVORITES = missing;
     const gone = addWatchTarget(db, { platform: 'douyin', kind: 'album', sourceId: '教程', name: '抖音教程' });
     const failed = await runWatchTarget(db, gone.target.id, { libraryDir });
-    assert.match(failed.error, /找不到抖音收藏产物/);
+    assert.match(failed.error, /没有配置抖音收藏产物|找不到抖音收藏产物/);
     assert.equal(getWatchTarget(db, gone.target.id).lastStatus, 'error');
     removeWatchTarget(db, gone.target.id);
 

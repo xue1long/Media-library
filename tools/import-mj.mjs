@@ -362,8 +362,12 @@ export async function importMj({
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  if (!process.env.MJ_ROOT) {
+    console.error('没有配置 MJ 仓库目录。用法：\n  MJ_ROOT=<MJ Prompt Generator 目录> node tools/import-mj.mjs [--dry-run]');
+    process.exit(1);
+  }
   const result = await importMj({
-    mjRoot: process.env.MJ_ROOT || 'E:\\002-素材收集\\MJ Prompt Generator',
+    mjRoot: process.env.MJ_ROOT,
     libraryDir: process.env.LIB_DIR || path.join(root, 'library'),
     dryRun: process.argv.includes('--dry-run'),
     reportDir: path.join(root, 'reports')

@@ -20,8 +20,8 @@ import { resolvePlatform } from './platforms/index.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const XHS_COLLECT = path.join(HERE, 'collect', 'xhs.py');
 const BILI_LOGIN = path.join(HERE, 'collect', 'bili_login.py');
-const DOUYIN_SOURCE = process.env.DOUYIN_FAVORITES
-  || path.join('E:\\002-素材收集\\bilibili-subtitle-fetch', 'data', 'douyin_favorites.json');
+// 抖音没有本仓库的采集器：产物由外部脚本产出，路径必须显式给。
+const douyinFavoritesPath = () => process.env.DOUYIN_FAVORITES || '';
 /** 各平台的登录态文件：小红书和 B站 各一个，两者互不相干。放机器私有目录（服务端也读这里）。 */
 const PRIVATE_DIR = process.env.PRIVATE_DIR || path.join(ROOT, '.local');
 const COOKIE_FILES = {
@@ -78,7 +78,7 @@ function runBiliLogin() {
 
 /** 不走浏览器的采集：抖音读采集仓库产物，B站直接调公开接口。两边都只产快照。 */
 async function runSnapshotCollect(albums) {
-  const douyinFile = DOUYIN_SOURCE;
+  const douyinFile = douyinFavoritesPath();
   const summary = [];
   for (const album of albums) {
     const platform = resolvePlatform(album.platform);
@@ -86,9 +86,8 @@ async function runSnapshotCollect(albums) {
     if (platform.collectAlbum) {
       snapshot = await platform.collectAlbum(album);
     } else if (platform.snapshotFromLocal) {
-      if (!fs.existsSync(douyinFile)) {
-        console.error('找不到抖音收藏产物：' + douyinFile
-          + '\n用采集仓库跑一次（node scripts/douyin_favorites_collect.mjs），或用 DOUYIN_FAVORITES 指到别的文件。');
+      if (!douyinFile || !fs.existsSync(douyinFile)) {
+        console.error('没有配置抖音收藏产物：设置 DOUYIN_FAVORITES=<douyin_favorites.json 路径>（本仓库不采抖音）');
         continue;
       }
       snapshot = platform.snapshotFromLocal(douyinFile, album.source);

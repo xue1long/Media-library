@@ -10,7 +10,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDb, maxAssetNumber, insertAsset, writeAsset, transaction, ensureCollection, localIso } from '../server/db.mjs';
-import { createItem, itemRelDir, nextId as nextAssetId } from '../server/assetdir.mjs';
+import { createItem, itemRelDir, nextId as nextAssetId, writeMeta } from '../server/assetdir.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -166,6 +166,8 @@ export async function importBili({
       const published = dateOf(row.uploadedAt);
       if (published && !existing.publishedAt && !dryRun) {
         writeAsset(db, existing.id, { publishedAt: published });
+        // 文件才是权威：发布时间也要落进素材目录的 metadata.json
+        try { writeMeta(libraryDir, existing.id, { publishedAt: published }); } catch { /* 老布局素材没有素材目录 */ }
         existing.publishedAt = published;
         report.publishedBackfill += 1;
       } else if (published && !existing.publishedAt) {
@@ -327,8 +329,12 @@ export async function importBili({
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   const args = process.argv.slice(2);
+  if (!process.env.BILI_ROOT) {
+    console.error('没有配置采集产物目录。用法：\n  BILI_ROOT=<bilibili-subtitle-fetch 目录> node tools/import-bili.mjs [--dry-run] [--no-download]');
+    process.exit(1);
+  }
   const report = await importBili({
-    srcRoot: process.env.BILI_ROOT || 'E:\\002-素材收集\\bilibili-subtitle-fetch',
+    srcRoot: process.env.BILI_ROOT,
     libraryDir: process.env.LIB_DIR || path.join(repoRoot, 'library'),
     dryRun: args.includes('--dry-run'),
     noDownload: args.includes('--no-download'),

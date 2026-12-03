@@ -12,7 +12,11 @@ import { openDb, nextId, insertAsset, transaction, ensureCollection, localIso } 
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const libraryDir = process.env.LIB_DIR || path.join(root, 'library');
-const galleryDb = process.env.GALLERY_DB || 'E:\\002-Pr\\ai-image-gallery\\gallery.db';
+const galleryDb = process.env.GALLERY_DB;
+if (!galleryDb) {
+  console.error('没有配置提示词生图集数据源。用法：\n  GALLERY_DB=<ai-image-gallery/gallery.db 路径> node tools/import-prompts.mjs [--dry-run]');
+  process.exit(1);
+}
 const COLLECTION = process.env.COLLECTION || 'AI 生图参考';
 const DRY = process.argv.includes('--dry-run');
 

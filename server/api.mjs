@@ -710,6 +710,9 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
         });
       }
       if (method === 'POST' && p === '/api/scan') {
+        if (!eagleDir) {
+          return sendJson(req, res, { error: '没有配置 Eagle 库目录：启动前设置 EAGLE_LIB=<Eagle 库路径>' }, 400);
+        }
         const report = await scanEagle(db, eagleDir);
         touch();
         return sendJson(req, res, report);

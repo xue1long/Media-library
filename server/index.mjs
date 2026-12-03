@@ -67,7 +67,8 @@ export function startServer({
   libraryDir = process.env.LIB_DIR || path.join(ROOT, 'library'),
   // 机器私有：登录态、Playwright 档案、数据库快照。不进同步盘——两台机器共用一份 cookie 会和浏览器打架。
   privateDir = process.env.PRIVATE_DIR || path.join(ROOT, '.local'),
-  eagleDir = process.env.EAGLE_LIB || 'E:\\学龙.library',
+  // 外部数据源一律显式传，不给默认值：项目自包含，换台机器不该悄悄读到别人的目录。
+  eagleDir = process.env.EAGLE_LIB || '',
   poolsDir = process.env.POOLS_DIR || path.join(root, 'pools'),
   skillsDir = '',
   seed = true,

@@ -1,6 +1,6 @@
 # Atlas 素材库
 
-本地个人素材库：静态前端 + 本地服务端（Node 24，`node:sqlite`，唯一依赖 `sharp`）。元数据在 SQLite，原图只读引用 `E:\学龙.library`，不复制字节。
+本地个人素材库：静态前端 + 本地服务端（Node 24，`node:sqlite`，唯一依赖 `sharp`）。素材按「一素材一目录」存在 `library/items/<ID>/`（见 `docs/adr/0028-asset-per-directory.md`），`library/atlas.sqlite` 只是可重建的索引。外部素材库（Eagle 等）一律显式配置路径后只读导入，不复制字节。
 
 ## 运行
 
@@ -8,16 +8,15 @@
 npm install        # 只装 sharp（缩略图生成用）
 npm start          # http://127.0.0.1:7788
 run.bat            # 双击 = 重启：先结束本仓库已在跑的实例，再起服务并打开浏览器
-npm test           # 后端接口与扫描的 12 个用例
-npm run scan       # 扫一遍 E:\学龙.library（只读），把 19,771 项导进库
-node tools/import-prompts.mjs            # 导入 E:\002-Pr\ai-image-gallery 的提示词生图集（26,458 条）
-node tools/import-prompts.mjs --dry-run  # 只统计不写库
-node tools/localize-prompts.mjs          # 把生图集图片复制进 library/gallery（8.5 GB），之后不依赖外部仓库
-node tools/localize-prompts.mjs --verify # 只检查复制是否完整
-node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本(921) 与自建素材(56)，图片一并复制进库
-node tools/import-mj.mjs --dry-run       # 只统计不写库；对账清单写到 reports/
-node tools/import-bili.mjs               # 导入视频转录（CSV 3,412 条全集 + 产物补正文），CSV 的上传时间落到「发布时间」；重跑只补这一列
-node tools/import-bili.mjs --dry-run     # 只统计
+npm test           # 后端接口与存储的 169 个用例
+npm run reindex    # 只凭 library/items/ 重建索引（索引坏了或手改了文件就跑这个）
+EAGLE_LIB=<Eagle 库路径> npm run scan   # 只读扫一遍 Eagle 库导进库
+GALLERY_DB=<提示词生图集>/gallery.db node tools/import-prompts.mjs            # 导入提示词生图集
+GALLERY_DB=<提示词生图集>/gallery.db node tools/import-prompts.mjs --dry-run  # 只统计不写库
+MJ_ROOT=<MJ 仓库路径> node tools/import-mj.mjs                 # 导入 MJ 工作台的社区样本与自建素材，图片一并复制进库
+MJ_ROOT=<MJ 仓库路径> node tools/import-mj.mjs --dry-run       # 只统计；对账清单写到 reports/
+BILI_ROOT=<转录产物目录> node tools/import-bili.mjs             # 导入视频转录（CSV 全集 + 产物补正文）；重跑只补这一列
+BILI_ROOT=<转录产物目录> node tools/import-bili.mjs --dry-run   # 只统计
 node tools/fill-published.mjs --write    # 用平台接口补缺失的「发布时间」（目前只做 B站，只补空、不覆盖）
 node tools/fetch-xhs-dates.mjs           # 老工具：只给库里已有小红书素材补发布时间（现由 tools/favorites 覆盖）
 node tools/fill-published.mjs --from-jsonl reports/xhs-dates-<日期>.jsonl --write  # 把采集到的日期写库（只补空）
@@ -41,7 +40,7 @@ npm run collect:mj -- --pages 1          # 只抓 1 页（冒烟）
 npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 ```
 
-采集的工作区在 `library/mj-workspace/`（快照 + 图片暂存），导入时用硬链接挂进 `library/gallery/mj/`，同盘不占额外空间。窗口外的旧样本留在库里不动。
+采集的工作区在 `library/mj-workspace/`（快照 + 图片暂存），导入时图片进各自的素材目录 `library/items/<ID>/`（多帧素材的第 0 帧在根、其余进 `frames/`）。窗口外的旧样本留在库里不动。
 
 收藏夹同步是独立的可复用工具，在 `tools/favorites/`（自带说明书 `tools/favorites/README.md`）：`albums.json` 声明「哪个收藏夹 → 进哪个集合」，采集器在浏览器里截站点自己的列表接口响应落快照（抖音则直接读采集仓库的收藏产物），`sync.mjs` 只读快照做幂等入库。加一个收藏夹 = 加一条配置。
 
@@ -50,13 +49,15 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游），
 词表来自 `pools/mj.json`（唯一真源，见 `docs/tagging-pools.md`）。
 
-端口被占：`PORT=7789 npm start`。库目录默认 `./library`（SQLite + 缩略图缓存 + 上传原图），换位置用 `LIB_DIR`；Eagle 库换位置用 `EAGLE_LIB`；池目录用 `POOLS_DIR`（默认 `./pools`）。登录态、浏览器档案、库快照在机器私有的 `.local/`（`PRIVATE_DIR` 可改），**不要**放进同步盘。
+端口被占：`PORT=7789 npm start`。库目录默认 `./library`（一素材一目录：`items/<ID>/` + 可重建的 `atlas.sqlite` 索引），换位置用 `LIB_DIR`；池目录用 `POOLS_DIR`（默认 `./pools`）。登录态、浏览器档案、库快照在机器私有的 `.local/`（`PRIVATE_DIR` 可改），**不要**放进同步盘。
+
+**外部数据源必须显式配置**（项目不自带任何一个，也不再有指向本机其它目录的默认值）：`EAGLE_LIB`（Eagle 库，只读导入）、`BILI_ROOT`（B站转录产物）、`MJ_ROOT`（Midjourney 仓库）、`GALLERY_DB`（提示词生图集）、`DOUYIN_FAVORITES`（抖音收藏产物）。不配置就禁用对应功能，并在报错里说明怎么配——见 `.env.example`。
 
 **两台电脑共用一个库**（见 `docs/adr/0027-shared-library-on-onedrive.md`）：把库目录放进 OneDrive，每台机器在仓库根做一次目录联接指过去，然后只在一台上开着服务。
 
 ```bat
 node tools/library-move.mjs --to "%OneDrive%\Atlas-library" --apply   :: 拷库 + 把 origin.path 改成相对 + 自检
-mklink /J "E:\002-素材收集\imge\library" "%OneDrive%\Atlas-library"     :: 每台机器各做一次
+mklink /J "<本仓库>\library" "%OneDrive%\Atlas-library"                :: 每台机器各做一次
 ```
 
 库里记的是相对路径，所以库可以整体搬家；但 SQLite 在同步盘上没有跨机锁——**两台机器同时开服务会丢改动**。服务启动时会把数据库快照到 `.local/backups/`，并在发现同步冲突副本或另一台机器的锁时告警。库文件夹要在 OneDrive 里设成「始终保留在此设备」，别对它用「释放空间」。
@@ -65,7 +66,8 @@ mklink /J "E:\002-素材收集\imge\library" "%OneDrive%\Atlas-library"     :: �
 
 ## 结构
 
-- `server/`：`db.mjs`（唯一的 SQLite 写入口）· `pools.mjs`（打标池加载与写入裁决）· `scan.mjs`（Eagle 导入）· `thumbs.mjs`（缩略图派生）· `tidy.mjs`（正文整理）· `api.mjs`（REST）· `index.mjs`（静态 + 启动）· `seed.mjs`（样本素材）
+- `server/`：`db.mjs`（唯一的 SQLite 写入口）· `assetdir.mjs`（一素材一目录：写文件、原子落盘、回收站）· `reindex.mjs`（只凭磁盘重建索引）· `pools.mjs`（打标池加载与写入裁决）· `scan.mjs`（Eagle 导入）· `thumbs.mjs`（缩略图派生）· `tidy.mjs`（正文整理）· `api.mjs`（REST）· `index.mjs`（静态 + 启动）· `seed.mjs`（样本素材）
+- `tools/reindex.mjs`：重建索引（文件是权威，索引可删可重建）；`tools/migrate-legacy.mjs`：把老布局素材搬进 `items/`；`tools/adopt-library.mjs`：从另一个库整批搬过来
 - `pools/`：集合 → 打标池（`pools.json` 清单 + 每池一个 JSON）；`docs/tagging-pools.md` 是契约
 - `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
 - `js/settings.js`：设置弹层（左菜单 / 右内容；LLM 提供商，密钥只存本机、接口打码）

@@ -33,8 +33,9 @@ const TAG_TIMEOUT = 30 * 60 * 1000;
 const XHS_COLLECT = path.join(ROOT, 'tools', 'favorites', 'collect', 'xhs.py');
 const TAG_SCRIPT = path.join(ROOT, 'tools', 'tag-bili.mjs');
 const pools = createPools({ dir: path.join(ROOT, 'pools') });
-// 抖音没有本仓库的采集器：产物由 bilibili-subtitle-fetch 那边的 CDP 采集脚本产出（要人工开着 Chrome）。
-const DOUYIN_FALLBACK = path.join('E:\\002-素材收集\\bilibili-subtitle-fetch', 'data', 'douyin_favorites.json');
+// 抖音没有本仓库的采集器：产物由外部 CDP 采集脚本产出（要人工开着 Chrome），路径必须显式给。
+// 每次读环境变量：测试与命令行会在运行中改它，模块加载时定死会读到旧值。
+const douyinFavoritesPath = () => process.env.DOUYIN_FAVORITES || '';
 const COLLECT_TIMEOUT = 10 * 60 * 1000;
 // 刚采过的快照直接复用：连点「立即更新」不该把验证码撞满。
 const SNAPSHOT_REUSE = 10 * 60 * 1000;
@@ -317,10 +318,10 @@ async function acquireSnapshot(album, plat, { cookieFile, intervalHours, spawnPy
 
 /** 抖音：只读采集仓库的产物，不自己起浏览器。产物太旧就在状态里写明要重采。 */
 function douyinSnapshot(album, plat, intervalHours) {
-  const file = process.env.DOUYIN_FAVORITES || DOUYIN_FALLBACK;
-  if (!fs.existsSync(file)) {
-    throw new Error('找不到抖音收藏产物：' + file
-      + '（先用采集仓库跑一次 douyin_favorites_collect.mjs，或用 DOUYIN_FAVORITES 指过去）');
+  const file = douyinFavoritesPath();
+  if (!file || !fs.existsSync(file)) {
+    throw new Error('没有配置抖音收藏产物：设置 DOUYIN_FAVORITES=<douyin_favorites.json 路径>'
+      + '（由外部采集脚本产出，本仓库不采抖音）');
   }
   const snapshot = plat.snapshotFromLocal(file, album.source);
   if (!snapshot) throw new Error('「' + album.source + '」不在抖音收藏产物里');

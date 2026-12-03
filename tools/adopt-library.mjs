@@ -232,16 +232,19 @@ if (isMain) {
   const args = process.argv.slice(2);
   const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : null; };
   const from = at('--from');
-  if (!from) { console.error('用法：--from <源库目录> [--to <目标库目录>] [--collections a,b] [--dry-run] [--limit N]'); process.exit(1); }
+  if (!from) { console.error('用法：--from <源库目录> [--to <目标库目录>] [--collections a,b] [--src-root <素材仓库>] [--dry-run] [--limit N]'); process.exit(1); }
   const to = at('--to') || path.join(root, 'library');
   const list = at('--collections');
+  // 早期样例（seed）的图片在某个仓库的 assets/ 下：默认只看本项目和目标库，额外的用 --src-root 显式给。
+  const srcRoots = [root, to];
+  for (let i = 0; i < args.length; i += 1) if (args[i] === '--src-root' && args[i + 1]) srcRoots.push(args[i + 1]);
   const report = adoptLibrary({
     from,
     to,
     collections: list ? list.split(',').map((s) => s.trim()).filter(Boolean) : null,
     dryRun: args.includes('--dry-run'),
     limit: Number(at('--limit') || 0),
-    srcRoots: [path.join(path.dirname(from), '..', '..', '002-素材收集', 'imge').replace(/\\/g, '/'), root, 'E:/002-素材收集/imge'],
+    srcRoots,
     log: (line) => console.log(line)
   });
   console.log(JSON.stringify(report, null, 2));

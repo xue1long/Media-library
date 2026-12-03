@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, writeAsset, localIso } from '../server/db.mjs';
+import { writeMeta, writeTexts } from '../server/assetdir.mjs';
 import { loadCookieHeader } from './favorites/cookies.mjs';
 import { fetchSubtitle } from './favorites/platforms/bilibili.mjs';
 
@@ -104,12 +105,18 @@ for (const row of list) {
       report.changes.push({ ...item, action, oldHead: body ? body.slice(0, 60) : '' });
     }
     if (cfg.write) {
-      writeAsset(db, row.id, {
+      const patch = {
         body: text,
         bytes: Buffer.byteLength(text),
         status: 'ready',
         origin: { ...origin, subtitle: { state: 'ok', lan: subtitle.lan || '', at: localIso() } }
-      });
+      };
+      writeAsset(db, row.id, patch);
+      // 文件才是权威：正文落 body.md，来源信息落 metadata.json
+      try {
+        writeTexts(LIB, row.id, { body: text });
+        writeMeta(LIB, row.id, { status: patch.status, origin: patch.origin });
+      } catch { /* 老布局素材没有素材目录，跳过 */ }
     }
   }
 

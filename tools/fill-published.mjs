@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, writeAsset, localIso } from '../server/db.mjs';
+import { writeMeta } from '../server/assetdir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -32,6 +33,10 @@ const cfg = {
   out: opt('out', '')
 };
 const day = new Date().toISOString().slice(0, 10);
+/** 素材目录里的 metadata.json 也要写：文件才是权威，索引只是副本。 */
+const writePublished = (id, publishedAt) => {
+  try { writeMeta(LIB, id, { publishedAt }); } catch { /* 老布局素材没有素材目录，跳过 */ }
+};
 if (!cfg.out) {
   const base = cfg.from ? path.basename(cfg.from, '.jsonl') : 'fill-published-' + day;
   cfg.out = path.join(ROOT, 'reports', (cfg.from ? 'fill-published-' + day + '-' : '') + base + '.json');
@@ -94,7 +99,7 @@ if (cfg.from) {
     const publishedAt = jsonl.get(key);
     if (!publishedAt) continue;
     matched.add(key);
-    if (cfg.write) writeAsset(db, r.id, { publishedAt });
+    if (cfg.write) { writeAsset(db, r.id, { publishedAt }); writePublished(r.id, publishedAt); }
     report.filled += 1;
   }
   for (const key of jsonl.keys()) if (!matched.has(key)) report.unused.push(key);
@@ -125,7 +130,7 @@ if (cfg.from) {
     }
     const publishedAt = isoOf(unix);
     if (report.samples.length < 5) report.samples.push({ id: t.id, bvid: t.bvid, publishedAt });
-    if (cfg.write) writeAsset(db, t.id, { publishedAt });
+    if (cfg.write) { writeAsset(db, t.id, { publishedAt }); writePublished(t.id, publishedAt); }
     report.filled += 1;
     if ((i + 1) % 25 === 0) console.log('进度 ' + (i + 1) + '/' + list.length + '（已补 ' + report.filled + '，失败 ' + report.failed.length + '）');
     await new Promise((r) => setTimeout(r, cfg.gap));
