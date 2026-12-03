@@ -16,6 +16,7 @@ const PNG = Buffer.from(
 let tmp;
 let app;
 let library;
+let poolsDir;
 let id;
 
 const api = (p, init) => fetch('http://127.0.0.1:' + app.port + p, init);
@@ -30,7 +31,13 @@ const libraryMeta = () => JSON.parse(fs.readFileSync(path.join(library, 'metadat
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-assetdir-api-'));
   library = path.join(tmp, 'library');
-  app = await startServer({ port: 0, libraryDir: library, eagleDir: path.join(tmp, 'eagle'), seed: false, root: process.cwd(), watch: false });
+  // 打标会写池文件：给测试一份临时池，别污染仓库里的 pools/
+  poolsDir = path.join(tmp, 'pools');
+  fs.mkdirSync(poolsDir, { recursive: true });
+  for (const file of fs.readdirSync(path.join(process.cwd(), 'pools'))) {
+    fs.copyFileSync(path.join(process.cwd(), 'pools', file), path.join(poolsDir, file));
+  }
+  app = await startServer({ port: 0, libraryDir: library, eagleDir: path.join(tmp, 'eagle'), poolsDir, seed: false, root: process.cwd(), watch: false });
 });
 
 after(async () => {
