@@ -110,7 +110,10 @@ test('只迁磁盘上真有的样本，4 张成 4 帧，标签按三轴映射', 
 
   // 图片已经复制进库，origin 存相对库目录的路径、指向库内
   assert.equal(path.isAbsolute(origin.path), false, 'origin.path 存相对路径，库搬家不失效');
+  assert.match(origin.path, /^items\/AW-\d+$/, '多帧素材也落自己的目录');
   for (const rel of origin.files) assert.ok(fs.existsSync(path.join(libraryDir, origin.path, rel)), '帧文件应在库内：' + rel);
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, 'frames')), '第 0 帧在根，其余帧进 frames/');
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, 'prompt.md')), '提示词是一个文件，能手改');
 
   const material = db.prepare("SELECT * FROM assets WHERE origin LIKE '%mj-materials%'").get();
   assert.equal(material.collection, '我的素材');

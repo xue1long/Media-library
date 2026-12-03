@@ -286,13 +286,15 @@ export function purgeAsset(db, id) {
   db.prepare('DELETE FROM assets WHERE id = ?').run(id);
 }
 
+/** 索引里最大的 AW 编号。编号的真源在库根 metadata.json（assetdir.nextId），这里只给它兜底。 */
+export function maxAssetNumber(db) {
+  const row = db.prepare("SELECT MAX(CAST(SUBSTR(id, 4) AS INTEGER)) AS n FROM assets WHERE id LIKE 'AW-%'").get();
+  return row && row.n ? Number(row.n) : 0;
+}
+
 export function nextId(db) {
-  let last = Number(metaGet(db, 'lastId') || 0);
-  if (!last) {
-    const row = db.prepare("SELECT MAX(CAST(SUBSTR(id, 4) AS INTEGER)) AS n FROM assets WHERE id LIKE 'AW-%'").get();
-    last = row && row.n ? Number(row.n) : 0;
-  }
-  last += 1;
+  // 编号真源在库根 metadata.json（assetdir.nextId）；这里每次都和索引里的最大号取较大者，绝不倒退。
+  const last = Math.max(Number(metaGet(db, 'lastId') || 0), maxAssetNumber(db)) + 1;
   metaSet(db, 'lastId', String(last));
   return 'AW-' + String(last).padStart(4, '0');
 }
@@ -357,6 +359,17 @@ function nextSort(db) {
 export function createCollection(db, name) {
   db.prepare('INSERT INTO collections (name, sort, eagleFolder) VALUES (?, ?, NULL)').run(name, nextSort(db));
   return { name };
+}
+
+/**
+ * 索引里的集合按库根 metadata.json 对齐（重建索引用）。
+ * 只增改不删：集合的删除是人的动作，重建不该替人做决定。
+ */
+export function upsertCollection(db, { name, sort = 0, tidySkill = '', decomposeSkill = '' } = {}) {
+  db.prepare(
+    `INSERT INTO collections (name, sort, tidySkill, decomposeSkill) VALUES (?, ?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET sort = excluded.sort, tidySkill = excluded.tidySkill, decomposeSkill = excluded.decomposeSkill`
+  ).run(String(name), Number(sort) || 0, String(tidySkill || ''), String(decomposeSkill || ''));
 }
 
 /** 重命名 = 改表名 + 全库改素材归属，同一事务（否则出现指向不存在集合的素材）。 */

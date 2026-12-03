@@ -5,6 +5,7 @@ import http from 'node:http';
 import { exec } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDb } from './db.mjs';
+import { ensureLayout, cleanIncoming } from './assetdir.mjs';
 import { seedFromPrototype } from './seed.mjs';
 import { createApi } from './api.mjs';
 import { startWatcher } from './watch.mjs';
@@ -74,6 +75,11 @@ export function startServer({
 } = {}) {
   fs.mkdirSync(libraryDir, { recursive: true });
   fs.mkdirSync(path.join(privateDir, 'browser'), { recursive: true });
+  // 一素材一目录的骨架：items/ 存素材，.incoming/ 是写入暂存，.trash/ 是回收站（ADR 0028）。
+  // 上次崩在写入中途的残渣在这里清掉：目录没 commit 就不算素材。
+  ensureLayout(libraryDir);
+  const cleanedIncoming = cleanIncoming(libraryDir);
+  if (cleanedIncoming) console.log('[library] 清掉 ' + cleanedIncoming + ' 个未完成的写入暂存目录');
   const db = openDb(libraryDir);
   // 防护只对真库有意义；测试起的是临时库，不该往本机 .local 里写快照和锁。
   const guarded = !process.env.NODE_TEST_CONTEXT;

@@ -191,7 +191,8 @@ test('小红书：新笔记入库（正文来自详情页），没有 token 的�
   assert.equal(row.origin.album.title, '教程');
   assert.equal(row.origin.boardUrl, 'https://www.xiaohongshu.com/board/' + BOARD_ID + '/NEW1');
   assert.equal(row.thumb, 'ready');
-  assert.ok(fs.existsSync(path.join(libraryDir, 'gallery', 'bili', 'xiaohongshu', 'NEW1.png')));
+  assert.match(row.origin.path, /items[\\/]AW-\d+$/);
+  assert.ok(fs.existsSync(path.join(row.origin.path, 'NEW1.png')), '封面落进这条素材自己的目录');
   db.close();
 });
 
@@ -247,7 +248,8 @@ test('抖音：整包入库，正文直接来自列表，一次详情页都不�
   assert.equal(row.origin.platform, 'douyin');
   assert.equal(row.origin.token, undefined, '抖音没有 token 字段就别塞空值');
   assert.ok(row.tags.includes('抖音'));
-  assert.ok(fs.existsSync(path.join(lib, 'gallery', 'bili', 'douyin', '7712429672119198601.png')));
+  assert.match(row.origin.path, /items[\\/]AW-\d+$/);
+  assert.ok(fs.existsSync(path.join(row.origin.path, '7712429672119198601.png')));
 
   const image = getAsset(db, db.prepare("SELECT id FROM assets WHERE origin LIKE '%douyin:7709851183268350309%'").get().id);
   assert.match(image.source, /\/note\/7709851183268350309$/, '图文的链接形状不同');
@@ -368,7 +370,8 @@ test('B站：整包入库，正文直接来自列表，不开详情页', async (
   assert.match(row.desc, /B站 · 视频 · 赞320/);
   assert.equal(row.origin.system, 'bili-fav');
   assert.ok(row.tags.includes('B站'));
-  assert.ok(fs.existsSync(path.join(lib, 'gallery', 'bili', 'bilibili', 'BV1aaaaaaaa1.png')));
+  assert.match(row.origin.path, /items[\\/]AW-\d+$/);
+  assert.ok(fs.existsSync(path.join(row.origin.path, 'BV1aaaaaaaa1.png')));
   db.close();
 });
 
@@ -397,7 +400,7 @@ test('dry-run 不建表不写行', async () => {
   });
   assert.equal(report.dryRun, true);
   assert.equal(report.imported, 3);
-  assert.equal(fs.existsSync(path.join(lib, 'gallery')), false);
+  assert.equal(fs.existsSync(path.join(lib, 'items')), false, 'dry-run 不建素材目录');
   const db = openDb(lib);
   assert.equal(db.prepare('SELECT COUNT(*) c FROM assets').get().c, 0);
   db.close();

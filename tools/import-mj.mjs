@@ -9,8 +9,9 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  openDb, nextId, insertAsset, transaction, ensureCollection, localIso
+  openDb, maxAssetNumber, insertAsset, transaction, ensureCollection, localIso
 } from '../server/db.mjs';
+import { createItem, itemRelDir, nextId as nextAssetId } from '../server/assetdir.mjs';
 
 const SAMPLE_COLLECTION = 'MJ 社区样本';
 const MATERIAL_COLLECTION = '我的素材';
@@ -43,17 +44,14 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 
-function copyInto(srcFile, dstFile) {
-  const stat = fs.statSync(srcFile);
-  if (fs.existsSync(dstFile) && fs.statSync(dstFile).size === stat.size) return stat.size;
-  fs.mkdirSync(path.dirname(dstFile), { recursive: true });
-  try {
-    // 同一块盘：硬链接，零拷贝；工作区以后被清理也不影响库内这一份。
-    fs.linkSync(srcFile, dstFile);
-  } catch {
-    fs.copyFileSync(srcFile, dstFile); // 跨盘或权限不允许时回退复制
-  }
-  return stat.size;
+// 一素材一目录（ADR 0028）：第 0 帧在根，其余帧进 frames/；缩略图加 thumb- 前缀跟着帧走。
+function frameName(rel, index) {
+  const base = path.basename(rel);
+  return index === 0 ? base : path.posix.join('frames', base);
+}
+function frameThumbName(rel, index) {
+  const base = 'thumb-' + path.basename(rel);
+  return index === 0 ? base : path.posix.join('frames', base);
 }
 
 export async function importMj({
@@ -62,7 +60,6 @@ export async function importMj({
   const mj = path.resolve(mjRoot);
   const exploreDir = path.join(mj, 'public', 'explore');
   const materialsDir = path.join(mj, 'public', 'materials');
-  const galleryRoot = path.join(libraryDir, 'gallery', 'mj');
 
   const explore = YAML.parse(fs.readFileSync(path.join(mj, 'config', 'explore.yaml'), 'utf8'));
   const tagsById = readJson(path.join(mj, 'config', 'explore-tags.json'), {});
@@ -149,19 +146,21 @@ export async function importMj({
     if (!mids.length) { report.samples.skippedNoImage += 1; if (report.noImageIds.length < 50) report.noImageIds.push(job.id); return; }
     const files = [];
     const thumbs = [];
+    const copyFiles = [];
     let bytes = 0;
     for (let i = 0; i < mids.length; i += 1) {
       const midRel = mids[i];
       const thumbRel = thumbRels[i] || null;
-      const targetRel = path.posix.join('explore', midRel);
-      if (!dryRun) bytes += copyInto(path.join(exploreDir, midRel), path.join(galleryRoot, targetRel));
-      else bytes += fs.statSync(path.join(exploreDir, midRel)).size;
-      files.push(targetRel);
+      const srcMid = path.join(exploreDir, midRel);
+      const name = frameName(midRel, i);
+      bytes += fs.statSync(srcMid).size;
+      files.push(name);
+      copyFiles.push({ name, linkFrom: srcMid });
       report.files += 1;
       if (thumbRel) {
-        const thumbTarget = path.posix.join('explore', thumbRel);
-        if (!dryRun) copyInto(path.join(exploreDir, thumbRel), path.join(galleryRoot, thumbTarget));
-        thumbs.push(thumbTarget);
+        const thumbName = frameThumbName(thumbRel, i);
+        copyFiles.push({ name: thumbName, linkFrom: path.join(exploreDir, thumbRel) });
+        thumbs.push(thumbName);
         report.files += 1;
       } else {
         thumbs.push(null);
@@ -187,12 +186,29 @@ export async function importMj({
     ].filter(Boolean).join(' · ');
 
     if (dryRun) { report.samples.imported += 1; return; }
+    const id = nextAssetId(libraryDir, maxAssetNumber(db));
+    const origin = { system: 'mj-explore', id: job.id, path: itemRelDir(id), files, thumbs, missing: false };
+    const title = titleOf(job.prompt || job.title);
+    const tags2 = tagList(tags.styles, tags.subjects, tags.topics, job.version ? ['MJ v' + job.version] : []);
+    const meta = {
+      id, title, type: 'image', collection: SAMPLE_COLLECTION, tags: tags2, ext: 'WEBP',
+      width, height, shotAt: createdAt, author: job.author || '', status: 'ready',
+      source: SAMPLE_SOURCE_URL, credit: (job.author ? job.author + ' · ' : '') + 'Midjourney Explore',
+      license, frames: files.map((_, i) => i), origin, importBatch: batchId,
+      createdAt, updatedAt: createdAt
+    };
+    // 一素材一目录：成图帧、来源缩略图、提示词都进这条素材自己的目录
+    createItem(libraryDir, id, {
+      meta,
+      texts: { prompt: job.prompt || '', desc },
+      files: copyFiles
+    });
     pending.push({
-      id: nextId(db),
-      title: titleOf(job.prompt || job.title),
+      id,
+      title,
       type: 'image',
       collection: SAMPLE_COLLECTION,
-      tags: tagList(tags.styles, tags.subjects, tags.topics, job.version ? ['MJ v' + job.version] : []),
+      tags: tags2,
       ext: 'WEBP',
       dims: width && height ? width + ' × ' + height : job.aspect || '—',
       width, height,
@@ -211,14 +227,14 @@ export async function importMj({
       desc,
       source: SAMPLE_SOURCE_URL,
       prompt: job.prompt || null,
-      credit: (job.author ? job.author + ' · ' : '') + 'Midjourney Explore',
+      credit: meta.credit,
       license,
       art: null,
-      frames: files.map((_, i) => i),
+      frames: meta.frames,
       src: null,
       colour: null,
       thumb: 'ready',
-      origin: { system: 'mj-explore', id: job.id, path: galleryRoot, files, thumbs, missing: false },
+      origin,
       importBatch: batchId,
       dirty: [],
       deletedAt: null,
@@ -232,12 +248,14 @@ export async function importMj({
     const images = (item.images || []).filter((img) => img && img.file && fs.existsSync(path.join(materialsDir, img.file)));
     if (!images.length) { report.materials.skippedNoImage += 1; return; }
     const files = [];
+    const copyFiles = [];
     let bytes = 0;
-    for (const img of images) {
-      const targetRel = path.posix.join('materials', img.file);
-      if (!dryRun) bytes += copyInto(path.join(materialsDir, img.file), path.join(galleryRoot, targetRel));
-      else bytes += fs.statSync(path.join(materialsDir, img.file)).size;
-      files.push(targetRel);
+    for (let i = 0; i < images.length; i += 1) {
+      const src = path.join(materialsDir, images[i].file);
+      const name = frameName(images[i].file, i);
+      bytes += fs.statSync(src).size;
+      files.push(name);
+      copyFiles.push({ name, linkFrom: src });
       report.files += 1;
     }
     report.copied += 1;
@@ -257,18 +275,34 @@ export async function importMj({
     const createdAt = item.createdAt ? localIso(new Date(item.createdAt)) : localIso(now);
 
     if (dryRun) { report.materials.imported += 1; return; }
+    const id = nextAssetId(libraryDir, maxAssetNumber(db));
+    const origin = { system: 'mj-materials', id: item.id, path: itemRelDir(id), files, thumbs: files.slice(), missing: false };
+    const title = titleOf(item.prompt);
+    const tags2 = tagList(item.tags, item.styles, item.subjects, item.topics);
+    const updatedAt = item.updatedAt ? localIso(new Date(item.updatedAt)) : createdAt;
+    const meta = {
+      id, title, type: 'image', collection: MATERIAL_COLLECTION, tags: tags2, ext: 'WEBP',
+      width, height, shotAt: createdAt, author: item.author || '', status: 'ready',
+      source: item.source || '自有', credit: item.author || '自有', license: item.source ? '' : '自有',
+      frames: files.map((_, i) => i), origin, importBatch: batchId, createdAt, updatedAt
+    };
+    createItem(libraryDir, id, {
+      meta,
+      texts: { prompt: prompt || '', desc: item.note || '' },
+      files: copyFiles
+    });
     pending.push({
-      id: nextId(db),
-      title: titleOf(item.prompt),
+      id,
+      title,
       type: 'image',
       collection: MATERIAL_COLLECTION,
-      tags: tagList(item.tags, item.styles, item.subjects, item.topics),
+      tags: tags2,
       ext: 'WEBP',
       dims: width && height ? width + ' × ' + height : '—',
       width, height,
       bytes,
       createdAt,
-      updatedAt: item.updatedAt ? localIso(new Date(item.updatedAt)) : createdAt,
+      updatedAt,
       lastUsed: null,
       shotAt: createdAt,
       author: item.author || '',
@@ -281,14 +315,14 @@ export async function importMj({
       desc: item.note || '',
       source: item.source || '自有',
       prompt: prompt || null,
-      credit: item.author || '自有',
-      license: item.source ? '' : '自有',
+      credit: meta.credit,
+      license: meta.license,
       art: null,
-      frames: files.map((_, i) => i),
+      frames: meta.frames,
       src: null,
       colour: null,
       thumb: 'ready',
-      origin: { system: 'mj-materials', id: item.id, path: galleryRoot, files, thumbs: files.slice(), missing: false },
+      origin,
       importBatch: batchId,
       dirty: [],
       deletedAt: null,

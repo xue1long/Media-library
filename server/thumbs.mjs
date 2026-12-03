@@ -17,6 +17,11 @@ function loadSharp() {
 }
 
 export function generatedThumbPath(libraryDir, id, frame = 0) {
+  // 新布局：缩略图跟着素材走，放在它的素材目录里（ADR 0028）。老布局仍落 thumbs/。
+  const dir = path.join(libraryDir, 'items', id);
+  if (fs.existsSync(dir)) {
+    return path.join(dir, frame === 0 ? 'thumb.webp' : 'thumb.' + String(frame).padStart(3, '0') + '.webp');
+  }
   return path.join(libraryDir, 'thumbs', id + '#' + frame + '.webp');
 }
 

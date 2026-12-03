@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { openDb, nextId, insertAsset, writeAsset, transaction, ensureCollection, localIso } from '../server/db.mjs';
+import { openDb, maxAssetNumber, insertAsset, writeAsset, transaction, ensureCollection, localIso } from '../server/db.mjs';
+import { createItem, itemRelDir, nextId as nextAssetId } from '../server/assetdir.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -130,7 +131,6 @@ export async function importBili({
   }
 
   const db = openDb(libraryDir);
-  const galleryRoot = path.join(libraryDir, 'gallery', 'bili');
   if (!dryRun) ensureCollection(db, COLLECTION);
 
   // 已导入的按 platform:videoId 对齐，记下 id 与发布时间，用来回填老记录。
@@ -204,32 +204,24 @@ export async function importBili({
     } else { report.indexOnly += 1; report.bodyMissing.push(key); }
 
     let coverBytes = 0;
-    let coverRel = null;
+    let coverFile = null; // { name, data | linkFrom }：封面就是这条素材的原图，进它自己的素材目录
+    const safeKey = row.videoId.replace(/[^\w-]/g, '_');
     const localCover = coverByKey.get(key);
     if (localCover) {
       const ext = magicExt(fs.readFileSync(localCover).subarray(0, 16));
-      coverRel = platform + '/' + row.videoId.replace(/[^\w-]/g, '_') + ext;
       coverBytes = fs.statSync(localCover).size;
+      coverFile = { name: 'cover-' + safeKey + ext, linkFrom: localCover };
       report.coverLocal += 1;
-      if (!dryRun) {
-        const dst = path.join(galleryRoot, coverRel);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        if (!fs.existsSync(dst)) { try { fs.linkSync(localCover, dst); } catch { fs.copyFileSync(localCover, dst); } }
-      }
     } else if (row.coverUrl && !noDownload) {
       if (dryRun) {
-        coverRel = '（将下载）';
+        coverFile = { name: 'cover-' + safeKey };
         report.coverWouldDownload = (report.coverWouldDownload || 0) + 1;
       } else {
         try {
           const buf = await downloader(row.coverUrl, PLATFORM_REFERER[platform] || '');
-          const ext = magicExt(buf.subarray(0, 16));
-          coverRel = platform + '/' + row.videoId.replace(/[^\w-]/g, '_') + ext;
+          coverFile = { name: 'cover-' + safeKey + magicExt(buf.subarray(0, 16)), data: buf };
           coverBytes = buf.length;
           report.coverDownloaded += 1;
-          const dst = path.join(galleryRoot, coverRel);
-          fs.mkdirSync(path.dirname(dst), { recursive: true });
-          fs.writeFileSync(dst, buf);
         } catch (err) {
           report.coverFailed.push({ key, error: String(err.message || err) });
           report.coverMissing += 1;
@@ -241,47 +233,77 @@ export async function importBili({
 
     if (dryRun) { report.imported += 1; continue; }
 
-    const files = coverRel ? [coverRel] : [];
+    const id = nextAssetId(libraryDir, maxAssetNumber(db));
+    const files = coverFile ? [coverFile] : [];
     const created = dateOf(row.uploadedAt) || dateOf(row.downloadedAt) || localIso(now);
     const noteParts = [
       row.summary ? row.summary.slice(0, 300) : '',
       row.status ? '抓取状态 ' + row.status : '',
       row.wikiUrl ? '知识库 ' + row.wikiUrl : ''
     ].filter(Boolean);
-
-    pending.push({
-      id: nextId(db),
+    const desc = noteParts.join(' · ');
+    const origin = {
+      system: 'bili', id: key, platform, path: itemRelDir(id),
+      file: coverFile ? coverFile.name : null,
+      files: files.map((f) => f.name),
+      thumbs: files.map((f) => f.name),
+      missing: false
+    };
+    const meta = {
+      id,
       title: shortTitle(row.title),
       type: 'doc',
       collection: COLLECTION,
       tags: tags.slice(0, 40),
       ext: bodyExt || 'LINK',
+      publishedAt: dateOf(row.uploadedAt),
+      author: row.uploader || '',
+      source: row.sourceUrl || '来源不明',
+      credit: row.uploader ? row.uploader + ' · ' + label : label,
+      license: '版权归原作者，个人检索用',
+      status: body ? 'ready' : 'index-only',
+      frames: files.map((_, i) => i),
+      origin,
+      importBatch: batchId,
+      createdAt: created,
+      updatedAt: created
+    };
+    // 一素材一目录：封面（原图）与正文都进这条素材自己的目录（ADR 0028）
+    createItem(libraryDir, id, { meta, texts: { body: body || '', desc }, files });
+
+    pending.push({
+      id,
+      title: meta.title,
+      type: 'doc',
+      collection: COLLECTION,
+      tags: meta.tags,
+      ext: meta.ext,
       dims: '—',
       bytes: coverBytes + (body ? Buffer.byteLength(body) : 0),
       createdAt: created,
       updatedAt: created,
-      publishedAt: dateOf(row.uploadedAt),
+      publishedAt: meta.publishedAt,
       lastUsed: null,
       shotAt: null,
-      author: row.uploader || '',
+      author: meta.author,
       uses: 0,
       favorite: false,
-      status: body ? 'ready' : 'index-only',
+      status: meta.status,
       version: 'v1',
       pages: null,
       duration: null,
-      desc: noteParts.join(' · '),
-      source: row.sourceUrl || '来源不明',
+      desc,
+      source: meta.source,
       prompt: null,
-      credit: row.uploader ? row.uploader + ' · ' + label : label,
-      license: '版权归原作者，个人检索用',
+      credit: meta.credit,
+      license: meta.license,
       art: null,
-      frames: files.map((_, i) => i),
+      frames: meta.frames,
       src: null,
       colour: null,
       thumb: files.length ? 'ready' : 'none',
       body: body || null,
-      origin: { system: 'bili', id: key, platform, path: galleryRoot, files, thumbs: files.slice(), missing: false },
+      origin,
       importBatch: batchId,
       dirty: [],
       deletedAt: null,

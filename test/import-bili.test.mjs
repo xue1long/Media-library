@@ -98,8 +98,11 @@ test('产物补正文、本地封面优先、缺的下载、失败留占位', as
   assert.ok(tags.includes('B站') && tags.includes('网文写作') && tags.includes('案例拆解'));
 
   const origin = JSON.parse(bili.origin);
-  assert.equal(origin.path, 'gallery/bili', 'origin.path 存相对库目录的路径（换机不失效）');
-  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, origin.files[0])), '封面要落进库内');
+  assert.match(origin.path, /^items\/AW-\d{4}$/, 'origin.path 指向这条素材自己的目录（相对库目录）');
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, origin.files[0])), '封面要落进它自己的素材目录');
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, 'body.md')), '正文是素材目录里的一个文件');
+  assert.ok(fs.existsSync(path.join(libraryDir, origin.path, 'desc.md')), '描述单独成文件');
+  assert.equal(fs.existsSync(path.join(libraryDir, 'gallery', 'bili')), false, '不再往 gallery/ 里堆');
 
   const douyin = db.prepare("SELECT * FROM assets WHERE origin LIKE '%douyin:%'").get();
   assert.equal(douyin.status, 'ready');
@@ -122,7 +125,7 @@ test('重复导入幂等；dry-run 不写库', async () => {
   const dryLib = path.join(tmp, 'library-dry');
   const dry = await importBili({ srcRoot, libraryDir: dryLib, dryRun: true, downloader });
   assert.equal(dry.imported, 3);
-  assert.equal(fs.existsSync(path.join(dryLib, 'gallery')), false);
+  assert.equal(fs.existsSync(path.join(dryLib, 'items')), false, 'dry-run 不写素材目录');
   const db = openDb(dryLib);
   assert.equal(db.prepare('SELECT COUNT(*) c FROM assets').get().c, 0);
   db.close();

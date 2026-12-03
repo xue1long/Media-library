@@ -8,8 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  openDb, nextId, insertAsset, writeAsset, getAsset, transaction, ensureCollection, localIso
+  openDb, maxAssetNumber, insertAsset, writeAsset, getAsset, transaction, ensureCollection, localIso
 } from '../../server/db.mjs';
+import {
+  createItem, itemDir, itemRelDir, writeMeta, writeTexts, nextId as nextAssetId
+} from '../../server/assetdir.mjs';
 import { resolvePlatform } from './platforms/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +20,38 @@ export const ROOT = path.resolve(HERE, '..', '..');
 export const ALBUMS_FILE = path.join(HERE, 'albums.json');
 const LICENSE = '版权归原作者，个人检索用';
 const GALLERY = path.join('gallery', 'bili');
+
+// 长文本进单独文件，其余人工字段进 metadata.json（ADR 0028）。
+const TEXT_KEYS = new Set(['body', 'bodyClean', 'prompt', 'promptDecomposed', 'desc']);
+
+/** 把一次 patch 落到素材目录；老布局（gallery/）的素材没有素材目录，跳过。 */
+function persistPatchFiles(libraryDir, id, patch) {
+  const dir = itemDir(libraryDir, id);
+  if (!fs.existsSync(dir)) return;
+  const texts = {};
+  const meta = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (TEXT_KEYS.has(key)) texts[key] = value;
+    else meta[key] = value;
+  }
+  if (Object.keys(meta).length) writeMeta(libraryDir, id, meta);
+  if (Object.keys(texts).length) writeTexts(libraryDir, id, texts);
+}
+
+/** 写一个文件到指定目的地（数据或硬链接/复制）。 */
+function writeFileTo(dst, file) {
+  if (file.data) { fs.writeFileSync(dst, file.data); return; }
+  const src = file.linkFrom || file.copyFrom;
+  try { fs.linkSync(src, dst); } catch { fs.copyFileSync(src, dst); }
+}
+
+/** 写进素材目录，返回目录内的文件名（origin.files 用它）。 */
+function writeFileInto(dir, file) {
+  const dst = path.join(dir, path.basename(file.name));
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  writeFileTo(dst, file);
+  return path.basename(file.name);
+}
 
 /* ---------------- 配置与快照定位 ---------------- */
 
@@ -261,21 +296,16 @@ export async function syncAlbum({
       }
     }
 
-    // 封面：库里已有文件就复用，否则按快照链接下载。
-    let coverRel = '';
+    // 封面：本地已有的（老 gallery/ 里的）先复用，没有再下载。落到哪由下面的布局决定。
+    let coverFile = null; // { name, data | linkFrom }
     const reused = coverByNote.get(note.noteId);
     if (reused) {
-      coverRel = plat.gallerySubdir + '/' + reused;
+      coverFile = { name: reused, linkFrom: path.join(coverDir, reused) };
       report.coverReused += 1;
     } else if (note.cover && download && !dryRun) {
       try {
         const buf = await downloader(note.cover, plat.referer);
-        const file = note.noteId + magicExt(buf.subarray(0, 16));
-        coverRel = plat.gallerySubdir + '/' + file;
-        const dst = path.join(galleryRoot, coverRel);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.writeFileSync(dst, buf);
-        coverByNote.set(note.noteId, file);
+        coverFile = { name: note.noteId + magicExt(buf.subarray(0, 16)), data: buf };
         report.coverDownloaded += 1;
       } catch (err) {
         report.coverFailed.push({ noteId: note.noteId, error: String((err && err.message) || err) });
@@ -292,7 +322,7 @@ export async function syncAlbum({
     // 一份素材可能同时被两边命中，各记各的槽位，不能互相清掉。
     const slot = (album && album.originSlot) || 'album';
     const extra = (album && album.originExtra) || {};
-    const origin = {
+    const originBase = {
       system: plat.system,
       id: originId,
       platform: plat.id,
@@ -301,13 +331,11 @@ export async function syncAlbum({
       ...(note.token ? { token: note.token } : {}),
       boardUrl: plat.stableUrl(note, boardId),
       ...(subtitle ? { subtitle: { state: subtitle.state, lan: subtitle.lan || '', at: localIso(now) } } : {}),
-      path: galleryRoot,
-      files: coverRel ? [coverRel] : [],
-      thumbs: coverRel ? [coverRel] : [],
       missing: false
     };
-    // 与库里已有的 origin 合并：这一轮没管的键（字幕状态、另一种来源边界）原样保留。
-    if (current && current.origin) Object.assign(origin, { ...current.origin, ...origin });
+    // 新布局的素材写自己的目录；老布局（gallery/）的素材在迁移前保持原样。
+    const dirOf = existing ? itemDir(libraryDir, existing.id) : null;
+    const usesItemDir = existing ? fs.existsSync(dirOf) : true;
 
     if (existing) {
       const dirty = new Set(current.dirty || []);
@@ -329,29 +357,84 @@ export async function syncAlbum({
       if (human('source') && !current.source) patch.source = source;
       const status = (patch.body || current.body) ? 'ready' : 'index-only';
       if (human('status') && status !== current.status) patch.status = status;
-      if (coverRel) {
+      // 封面落在哪：新布局进素材目录，老布局仍进 gallery/（迁移前两套并存）。
+      let coverName = '';
+      if (coverFile && !dryRun) {
+        if (usesItemDir) {
+          coverName = writeFileInto(dirOf, coverFile);
+        } else {
+          const dst = path.join(galleryRoot, plat.gallerySubdir, coverFile.name);
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          writeFileTo(dst, coverFile);
+          coverName = plat.gallerySubdir + '/' + coverFile.name;
+          coverByNote.set(note.noteId, coverFile.name);
+        }
+      }
+      if (coverFile) {
         if (!(current.frames || []).length) patch.frames = [0];
         if (current.thumb !== 'ready') patch.thumb = 'ready';
       }
+      const origin = {
+        ...originBase,
+        // 比较和落库都用运行期绝对路径：decode 出来的 current.origin.path 就是绝对的，
+        // 这里再用相对路径比，每次都会被判成"变了"，重跑就不幂等了。
+        path: usesItemDir ? itemDir(libraryDir, existing.id) : ((current.origin && current.origin.path) || galleryRoot),
+        files: coverName ? [coverName] : ((current.origin && current.origin.files) || []).slice(),
+        thumbs: coverName ? [coverName] : ((current.origin && current.origin.thumbs) || []).slice()
+      };
+      // 与库里已有的 origin 合并：这一轮没管的键（字幕状态、另一种来源边界）原样保留。
+      if (current && current.origin) Object.assign(origin, { ...current.origin, ...origin });
       if (JSON.stringify(current.origin || {}) !== JSON.stringify(origin)) patch.origin = origin;
       if (!Object.keys(patch).length) { report.unchanged += 1; continue; }
       // 只有 token/收藏夹这类来源信息变了时不动 updatedAt，免得整库排序被一次同步刷乱。
       // --backfill（补历史字段）同理：那是补旧账，不是「最近用过」，一样不动。
       if (!backfill && Object.keys(patch).some((k) => k !== 'origin')) patch.updatedAt = localIso(now);
-      if (!dryRun) writeAsset(db, existing.id, patch);
+      if (!dryRun) {
+        writeAsset(db, existing.id, patch);
+        // 索引是下游：新布局的素材改动要同时落到它自己的目录里
+        if (usesItemDir) persistPatchFiles(libraryDir, existing.id, patch);
+      }
       report.updated += 1;
       continue;
     }
 
     if (dryRun) { report.imported += 1; continue; }
     const created = publishedAt || localIso(now);
-    const row = {
-      id: nextId(db),
+    const id = nextAssetId(libraryDir, maxAssetNumber(db));
+    const files = coverFile ? [coverFile.name] : [];
+    const origin = { ...originBase, path: itemRelDir(id), files, thumbs: files.slice() };
+    const meta = {
+      id,
       title: shortTitle(note.title),
       type: 'doc',
       collection: cfg.collection,
       tags: tagsOf(note, detail, cfg.tags, plat.label),
       ext: body ? 'MD' : 'LINK',
+      publishedAt: publishedAt || null,
+      author: note.author || '',
+      source,
+      credit: (note.author ? note.author + ' · ' : '') + plat.label,
+      license: LICENSE,
+      status: body ? 'ready' : 'index-only',
+      frames: files.map((_, i) => i),
+      origin,
+      importBatch: batchId,
+      createdAt: created,
+      updatedAt: created
+    };
+    // 一素材一目录：封面和正文都进这条素材自己的目录（ADR 0028）
+    createItem(libraryDir, id, {
+      meta,
+      texts: { body: body || '', desc: descOf(note, plat.label) },
+      files: coverFile ? [coverFile] : []
+    });
+    const row = {
+      id,
+      title: meta.title,
+      type: 'doc',
+      collection: cfg.collection,
+      tags: meta.tags,
+      ext: meta.ext,
       dims: '—',
       bytes: body ? Buffer.byteLength(body) : 0,
       createdAt: created,
@@ -359,23 +442,23 @@ export async function syncAlbum({
       publishedAt: publishedAt || null,
       lastUsed: null,
       shotAt: null,
-      author: note.author || '',
+      author: meta.author,
       uses: 0,
       favorite: false,
-      status: body ? 'ready' : 'index-only',
+      status: meta.status,
       version: 'v1',
       pages: null,
       duration: null,
       desc: descOf(note, plat.label),
       source,
       prompt: null,
-      credit: (note.author ? note.author + ' · ' : '') + plat.label,
+      credit: meta.credit,
       license: LICENSE,
       art: null,
-      frames: coverRel ? [0] : [],
+      frames: meta.frames,
       src: null,
       colour: null,
-      thumb: coverRel ? 'ready' : 'none',
+      thumb: files.length ? 'ready' : 'none',
       body: body || null,
       origin,
       importBatch: batchId,
