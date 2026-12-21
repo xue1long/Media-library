@@ -8,7 +8,7 @@
 npm install        # 只装 sharp（缩略图生成用）
 npm start          # http://127.0.0.1:7788
 run.bat            # 双击 = 重启：先结束本仓库已在跑的实例，再起服务并打开浏览器
-npm test           # 后端接口与存储的 169 个用例
+npm test           # 后端接口与存储的 179 个用例
 npm run reindex    # 只凭 library/items/ 重建索引（索引坏了或手改了文件就跑这个）
 EAGLE_LIB=<Eagle 库路径> npm run scan   # 只读扫一遍 Eagle 库导进库
 GALLERY_DB=<提示词生图集>/gallery.db node tools/import-prompts.mjs            # 导入提示词生图集
@@ -46,6 +46,8 @@ npm run collect:mj -- --skip-tag         # 没配 LLM 时跳过打标
 
 **来源监控**（侧栏「来源监控」）：盯一个 **B站 UP 主空间**、一个**收藏夹**（B站 / 小红书 / 抖音），或 **Midjourney 探索榜**，服务端按间隔把新内容导进素材库。收藏夹从 `tools/favorites/albums.json` 里选（加一个收藏夹仍然是加一条配置）。UP 主空间首次会导历史投稿、之后只导水位之后的新视频；收藏夹按「库里有没有这个条目」判增，只给还没入过库的开详情页（每轮上限 50，超出的标 `index-only`）。榜单只有一个，集合写死 `MJ 社区样本`，一轮跑「采集 → 打标 → 只导样本」，已经在库的作业连图都不再重下（建议每 24 小时一轮，参考 `npm run collect:mj` 的手动等价入口）。B站 空间要 `.local/bili-cookies.txt`（`npm run sync:fav -- login --platform bilibili`）；小红书收藏夹要 `.local/xhs-cookies.txt`，巡检时会起一次 headless Chrome 采集；抖音收藏夹读采集仓库的产物（那份产物要你手动开着 Chrome 跑一次采集，所以抖音这条是半自动）；榜单不要登录态。服务关了就停，不装系统计划任务。命令行等价入口：`npm run watch:once -- --all`（见 `docs/adr/0017-watch-up-space.md`、`0021-watch-favorites.md`、`0022-watch-mj-board.md`）。
 
+**插件**（见 `docs/adr/0031-plugin-system.md`）：`plugins/<id>/` 一个目录就是一个插件——`plugin.json`（`id` 必须等于目录名、`apiVersion: 1`、`main`、可选 `ui`）加一个默认导出 `activate(ctx)` 的入口，返回 `{ routes, ui }`。插件路由是 `/api/plugins/<id>/p/<path>`；`ctx` 只有 `{ id, dir, dataDir, libraryDir, privateDir, log }`，**没有数据库句柄**，数据写 `.local/plugins/<id>/`。装、卸在「设置 → 插件」里（选一个文件夹，装前先给你看文件清单），**装完要重启服务才生效**；卸载只删代码、数据留着。样板是 `plugins/tag-audit/`，就是 `npm run tags:audit` 的图形版。
+
 打标需要 `.env` 里的 `MJ_DECOMPOSE_BASE_URL / API_KEY / MODEL`（OpenAI 兼容接口，变量名沿用上游），
 词表来自 `pools/mj.json`（唯一真源，见 `docs/tagging-pools.md`）。
 
@@ -71,10 +73,12 @@ mklink /J "<本仓库>\library" "%OneDrive%\Atlas-library"                :: 每
 - `pools/`：集合 → 打标池（`pools.json` 清单 + 每池一个 JSON）；`docs/tagging-pools.md` 是契约
 - `js/store.js`：前端唯一数据访问层，同步 API + 后台 HTTP 写入，失败回滚
 - `js/settings.js`：设置弹层（左菜单 / 右内容；LLM 提供商，密钥只存本机、接口打码）
-- `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读)
+- `tools/tags-audit.mjs`：池覆盖率与池外标签体检（只读)；`plugins/tag-audit/` 是它的样板插件
+- `server/plugins.mjs` + `js/plugins.js` + `plugins/`：插件系统（装载 / 路由 / 装卸 / 界面入口）与样板插件；契约见 `docs/adr/0031-plugin-system.md`
 - `server/library-guard.mjs` + `tools/library-move.mjs`：库放同步盘时的防护（快照 / 冲突副本 / 跨机锁）与搬库工具
 - `tools/favorites/`：收藏夹同步（小红书 + 抖音；`cli.mjs` 入口 · `sync.mjs` 平台无关导入 · `platforms/` 平台差异 · `albums.json` 配置 · 自带 README）
 - `docs/adr/0004-server-backed-library.md`：为什么从浏览器 IndexedDB 改成服务端（取代 ADR 0003）
 - `docs/adr/0016-xhs-album-sync.md`：小红书专辑同步为什么必须走浏览器截接口（附 406/-104 的实测证据）
 - `docs/adr/0017-watch-up-space.md` / `0021-watch-favorites.md` / `0022-watch-mj-board.md`：来源监控为什么在服务端定时、为什么空间用水位而收藏夹/榜单用 origin.id 判增、榜单为什么算巡检的一步
+- `docs/adr/0031-plugin-system.md`：插件为什么全信任、为什么只给两个贡献点、为什么不热重载、为什么不用 zip
 - `CONTEXT.md`：词表；`docs/`：素材管理架构与治理方案

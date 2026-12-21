@@ -4,6 +4,7 @@
   var S = window.AtlasStore;
   var V = window.AtlasView;
   var TL = window.AtlasTagLayers;
+  var MD = window.AtlasMd || { toHTML: function (t) { return esc(t); } };
   var esc = V.esc;
   var parseDate = V.parseDate;
   var toast = V.toast;
@@ -85,6 +86,8 @@
     columns: DEFAULT_COLUMNS.slice(),
     filters: { fav: false, status: null },
     selected: {},
+    shownIds: [],
+    selSig: '',
     tidyOpen: false,
     decomposeOpen: false,
     openId: null,
@@ -141,6 +144,8 @@
     },
     selectionBar: $('#selectionBar'),
     selCount: $('#selCount'),
+    selectAllBtn: $('#selectAllBtn'),
+    selStars: $('#selStars'),
     drawer: $('#drawer'),
     drawerClose: $('#drawerClose'),
     drawerBody: $('#drawerBody'),
@@ -1032,12 +1037,26 @@
   }
 
   function renderSelection() {
-    var ids = Object.keys(state.selected).filter(function (id) { return state.selected[id]; });
+    var ids = selectedIds();
     els.selectionBar.hidden = ids.length === 0;
     els.selCount.textContent = ids.length;
     els.results.classList.toggle('select-mode', ids.length > 0);
+    var trash = state.scope === 'trash';
     var removeBtn = $('#selRemove');
-    if (removeBtn) removeBtn.textContent = state.scope === 'trash' ? '彻底删除' : '移入回收站';
+    if (removeBtn) removeBtn.textContent = trash ? '彻底删除' : '移入回收站';
+    // 回收站里只留「恢复 / 彻底删除」：评分、收藏、下载都是对库里素材做的事。
+    ['#selStars', '#selRateClear', '#selFavorite', '#selUnfavorite', '#selDownload'].forEach(function (sel) {
+      var el = $(sel);
+      if (el) el.hidden = trash;
+    });
+    var restoreBtn = $('#selRestore');
+    if (restoreBtn) restoreBtn.hidden = !trash;
+    // 全选只覆盖「已显示」的这一批，文案里带数量，避免和「全部筛选结果」混淆。
+    var page = state.shownIds || [];
+    var allOn = page.length > 0 && page.every(function (id) { return !!state.selected[id]; });
+    els.selectAllBtn.textContent = allOn ? '取消全选' : '全选本页 ' + page.length;
+    els.selectAllBtn.setAttribute('aria-pressed', allOn ? 'true' : 'false');
+    els.selectAllBtn.disabled = page.length === 0;
   }
 
   function render() {
@@ -1050,7 +1069,13 @@
     var sig = [state.scope, state.type, state.collection, state.tags.join(','),
       state.noTag.A ? 'nA' : '', state.noTag.D ? 'nD' : '', state.color, state.q, state.sort, state.sortDir, state.smartId, state.view].join('|');
     if (sig !== state.limitSig) { state.limitSig = sig; state.limit = PAGE; }
+    // 换筛选/范围就清空选择：看不见的已选项最危险（旁边就是「移入回收站」）。换视图/排序不清。
+    var selSig = [state.scope, state.type, state.collection, state.tags.join(','),
+      state.noTag.A ? 'nA' : '', state.noTag.D ? 'nD' : '', state.color, state.q, state.smartId,
+      state.filters.fav ? 'fav' : '', state.filters.status || ''].join('|');
+    if (selSig !== state.selSig) { state.selSig = selSig; state.selected = {}; }
     var shown = list.slice(0, state.limit);
+    state.shownIds = shown.map(function (a) { return a.id; });
     els.results.setAttribute('data-density', state.density);
     els.results.setAttribute('data-view', state.view);
     els.rail.hidden = state.scope === 'trash';
@@ -1311,7 +1336,7 @@
           '<button class="btn btn-ghost btn-sm" type="button" data-action="decompose-prompt">' +
             (a.promptDecomposed ? '重新拆解' : '拆解') + '</button>' +
         '</span></div>' +
-        '<pre class="prompt-block">' + esc(a.prompt) + '</pre></section>';
+        '<div class="text-block mono">' + esc(a.prompt) + '</div></section>';
     }
 
     // 拆解版：和提示词原文并存的另一版，默认收起，点标题展开。
@@ -1325,7 +1350,7 @@
         '</button>' +
         '<span class="sec-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-decomposed">复制</button></span>' +
         '</div>' +
-        (decomposedOpen ? '<pre class="prompt-block body-block">' + esc(a.promptDecomposed) + '</pre>' : '') +
+        (decomposedOpen ? '<div class="md-block">' + MD.toHTML(a.promptDecomposed) + '</div>' : '') +
         '</section>';
     }
 
@@ -1340,19 +1365,19 @@
         '</button>' +
         '<span class="sec-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="copy-tidy">复制</button></span>' +
         '</div>' +
-        (tidyOpen ? '<pre class="prompt-block body-block">' + esc(a.bodyClean) + '</pre>' : '') +
+        (tidyOpen ? '<div class="md-block">' + MD.toHTML(a.bodyClean) + '</div>' : '') +
         '</section>';
     }
 
-    // 正文：原文才是可编辑、可检索的那个字段。
-    text += '<section><div class="sec-title"><span>正文</span>' +
+    // 正文：原文才是可编辑、可检索的那个字段。没有框了，可点靠标题的提示说清。
+    text += '<section><div class="sec-title"><span>正文<span class="editable-hint"> · 点击编辑</span></span>' +
       '<span class="sec-actions">' +
         (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="copy-body">复制</button>' : '') +
         (a.body ? tidySkillPicker(a) : '') +
         (a.body ? '<button class="btn btn-ghost btn-sm" type="button" data-action="tidy-body">' + (a.bodyClean ? '重新整理' : 'LLM 整理') + '</button>' : '') +
       '</span></div>' +
       (a.body
-        ? '<pre class="prompt-block body-block editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' + esc(a.body) + '</pre>'
+        ? '<div class="text-block editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' + esc(a.body) + '</div>'
         : '<p class="note editable" data-edit="body" role="button" tabindex="0" aria-label="编辑正文">' +
           '<span class="is-empty">粘贴转录或正文，便于全文检索</span></p>') +
       '</section>';
@@ -2220,17 +2245,68 @@
       if (!e.target.closest('.cond')) closePops();
     });
 
-    $('#selClear').addEventListener('click', function () {
+    // 选择条上的批量星级：一次点击把选中的全部设成 N 分（0 分走「清除评分」）。
+    els.selStars.innerHTML = [1, 2, 3, 4, 5].map(function (n) {
+      return '<button class="star" type="button" data-bulk-rate="' + n + '" aria-label="全部设为 ' + n + ' 星">' + ICON.star + '</button>';
+    }).join('');
+    els.selStars.addEventListener('mouseover', function (e) {
+      var star = e.target.closest('[data-bulk-rate]');
+      if (!star) return;
+      var n = Number(star.getAttribute('data-bulk-rate')) || 0;
+      Array.prototype.forEach.call(els.selStars.children, function (s, i) { s.classList.toggle('is-lit', i < n); });
+    });
+    els.selStars.addEventListener('mouseleave', function () {
+      Array.prototype.forEach.call(els.selStars.children, function (s) { s.classList.remove('is-lit'); });
+    });
+
+    /** 批量写同一个值：先改本地、失败的那几条回滚，toast 明说条数，不假装成功。 */
+    function bulkApply(patch, label) {
+      var ids = selectedIds();
+      if (!ids.length) return;
+      S.setMany(ids, patch).then(function (data) {
+        var failed = (data && data.failed) || [];
+        var msg = '已' + label + ' ' + ids.length + ' 项';
+        toast(failed.length ? msg + '，' + failed.length + ' 项没写进去' : msg, failed.length ? 'error' : 'star');
+        state.selected = {};
+        render();
+      }).catch(function (err) { toast(err.message, 'error'); });
+    }
+
+    els.selectAllBtn.addEventListener('click', function () {
+      var page = state.shownIds || [];
+      var allOn = page.length > 0 && page.every(function (id) { return !!state.selected[id]; });
+      state.selected = {};
+      if (!allOn) page.forEach(function (id) { state.selected[id] = true; });
+      render();
+    });
+
+    els.selStars.addEventListener('click', function (e) {
+      var star = e.target.closest('[data-bulk-rate]');
+      if (star) bulkApply({ rating: Number(star.getAttribute('data-bulk-rate')) }, '评分');
+    });
+
+    $('#selRateClear').addEventListener('click', function () {
+      bulkApply({ rating: 0 }, '清除评分');
+    });
+
+    $('#selFavorite').addEventListener('click', function () {
+      bulkApply({ favorite: true }, '收藏');
+    });
+
+    $('#selUnfavorite').addEventListener('click', function () {
+      bulkApply({ favorite: false }, '取消收藏');
+    });
+
+    $('#selRestore').addEventListener('click', function () {
+      var ids = selectedIds();
+      if (!ids.length) return;
+      S.restore(ids);
+      toast('已恢复 ' + ids.length + ' 项素材');
       state.selected = {};
       render();
     });
 
-    $('#selFavorite').addEventListener('click', function () {
-      var ids = selectedIds();
-      var map = favMap();
-      ids.forEach(function (id) { map[id] = true; });
-      D.saveFavorites(map);
-      toast('已收藏 ' + ids.length + ' 项素材', 'star');
+    $('#selClear').addEventListener('click', function () {
       state.selected = {};
       render();
     });
@@ -2242,7 +2318,9 @@
     $('#selRemove').addEventListener('click', function () {
       var ids = selectedIds();
       if (!ids.length) return;
-      if (state.scope === 'trash') {
+      var trash = state.scope === 'trash';
+      if (!window.confirm('把选中的 ' + ids.length + ' 项' + (trash ? '彻底删除' : '移入回收站') + '？')) return;
+      if (trash) {
         S.removePermanently(ids);
         toast('已彻底删除 ' + ids.length + ' 项素材');
       } else {

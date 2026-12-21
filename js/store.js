@@ -309,6 +309,36 @@
       return a.favorite;
     },
 
+    /** 批量写同一个值（评分 / 收藏）：一次请求，服务端逐条落 metadata.json。
+       先改本地、失败的那几条回滚并回报条数——批量动作的价值是点完就走。 */
+    setMany: function (ids, humanPatch) {
+      var fields = Object.keys(humanPatch);
+      var prev = [];
+      ids.forEach(function (id) {
+        var a = index[id];
+        if (!a) return;
+        var saved = {};
+        fields.forEach(function (k) { saved[k] = a[k]; });
+        prev.push({ a: a, saved: saved });
+        fields.forEach(function (k) { a[k] = humanPatch[k]; });
+      });
+      favCache = null;
+      var body = { ids: ids };
+      fields.forEach(function (k) { body[k] = humanPatch[k]; });
+      var rollback = function (list) {
+        list.forEach(function (p) { fields.forEach(function (k) { p.a[k] = p.saved[k]; }); });
+        favCache = null;
+      };
+      return request('POST', '/api/assets/bulk', body).then(function (data) {
+        var failed = (data && data.failed) || [];
+        if (failed.length) rollback(prev.filter(function (p) { return failed.indexOf(p.a.id) !== -1; }));
+        return data;
+      }, function (err) {
+        rollback(prev);
+        throw err;
+      });
+    },
+
     getFavorites: function () {
       if (!favCache) {
         favCache = Object.create(null);

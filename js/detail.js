@@ -433,13 +433,13 @@
     if (asset.prompt) {
       html += '<section><div class="sec-title"><span>提示词</span>' +
         '<button class="btn btn-ghost btn-sm" type="button" data-act="copy-prompt">复制</button></div>' +
-        '<pre class="prompt-block">' + esc(asset.prompt) + '</pre></section>';
+        '<div class="text-block mono">' + esc(asset.prompt) + '</div></section>';
     }
 
     if (asset.body) {
       html += '<section><div class="sec-title"><span>正文</span>' +
         '<button class="btn btn-ghost btn-sm" type="button" data-act="copy-body">复制</button></div>' +
-        '<pre class="prompt-block body-block">' + esc(asset.body) + '</pre></section>';
+        '<div class="text-block">' + esc(asset.body) + '</div></section>';
     }
 
     html += '<section><div class="sec-title"><span>标签</span><span>' + asset.tags.length + ' 个</span></div>' +

@@ -181,6 +181,36 @@ test('评分是 0–5 的人工字段：越界夹住，持久化', async () => {
   assert.equal((await patch(3)).body.rating, 3);
 });
 
+test('批量写评分/收藏：一次请求逐条落库，陌生编号单独报出来，没传的字段不动', async () => {
+  const boot = await json('/api/bootstrap');
+  const two = [byOrigin(boot.body.assets, 'AAA').id, byOrigin(boot.body.assets, 'BBB').id];
+  const bulk = (body) => json('/api/assets/bulk', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  const rated = await bulk({ ids: two.concat(['NO-SUCH-ID']), rating: 4 });
+  assert.equal(rated.status, 200);
+  assert.equal(rated.body.updated, 2, '两条写进去');
+  assert.deepEqual(rated.body.failed, ['NO-SUCH-ID'], '陌生编号单独报，不影响别的条目');
+
+  const first = await json('/api/assets/' + two[0]);
+  assert.equal(first.body.rating, 4);
+  assert.equal(first.body.favorite, false, '没传的字段原样保留');
+
+  await bulk({ ids: two, favorite: true });
+  const second = await json('/api/assets/' + two[1]);
+  assert.equal(second.body.favorite, true);
+  assert.equal(second.body.rating, 4, '收藏不动评分');
+
+  assert.equal((await bulk({ ids: two, rating: 0 })).body.updated, 2);
+  assert.equal((await json('/api/assets/' + two[0])).body.rating, 0, '0 分 = 未评分，能写回去');
+
+  assert.equal((await bulk({ ids: [] })).status, 400, '空清单直接拒');
+  assert.equal((await bulk({ ids: two })).status, 400, '没有要改的字段也拒');
+});
+
 test('人工改过的字段不被重扫覆盖', async () => {
   const boot = await json('/api/bootstrap');
   const a = byOrigin(boot.body.assets, 'AAA');
