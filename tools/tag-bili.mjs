@@ -86,10 +86,12 @@ const clean = (s) => String(s || '')
   .replace(/\s+/g, ' ').trim();
 
 /* ── 规则表：加权打分，分高者胜；同分按 DOMAIN_ORDER ─────────────── */
-const DOMAIN_ORDER = ['网文写作', '内容创作与设计', '视频与多媒体', 'AI工具与编程', '知识管理与学习', '生活与娱乐'];
+const DOMAIN_ORDER = ['网文写作', '内容创作与设计', '视频与多媒体', '图像生成', '视频生成', 'AI工具与编程', '知识管理与学习', '生活与娱乐'];
 const DOMAIN_RULES = {
   '网文写作': [[/网文|写小说|小说作者|网文作者|写手|开篇|黄金三章|爽点|伏笔|人设|拆书|细纲|大纲|同人文|追读|完读率|存稿|文学技法/, 3], [/签约|稿费|读者|题材|仙侠|玄幻|言情|作者|视角|小说|剧情|写法|故事|叙事|章节|钩子|版权|收益|分成|维权|盗版|结算|平台运营/, 1]],
-  'AI工具与编程': [[/AI|人工智能|Claude|Codex|Agent|Skill|MCP|OpenClaw|GPT|Gemini|DeepSeek|harness|vibe coding|Remotion|HyperFrames|生图|大模型|编程|代码|开源|GitHub/, 3], [/提示词|prompt|工作流|自动化|workflow/, 2]],
+  '图像生成': [[/生图|图像生成|出图|图生图|换图|参考图|分镜图|角色设定|ComfyUI|Midjourney|Nano Banana|即梦|seedream/, 3], [/图片|插画/, 1]],
+  '视频生成': [[/视频生成|生视频|图生视频|文生视频|数字人|漫剧|首尾帧|可灵|seedance|krea|Remotion|HyperFrames/, 3], [/视频/, 1]],
+  'AI工具与编程': [[/AI|人工智能|Claude|Codex|Agent|Skill|MCP|OpenClaw|GPT|Gemini|DeepSeek|harness|vibe coding|大模型|编程|代码|开源|GitHub/, 3], [/提示词|prompt|工作流|自动化|workflow/, 2]],
   '内容创作与设计': [[/PPT|幻灯片|海报|排版|SVG|Figma|网页设计|视觉设计|封面图|贴图/, 3], [/网页|动效|设计/, 1]],
   '视频与多媒体': [[/剪辑|调色|运镜|拍摄|镜头|灯光|口播|拉片|转场|混剪/, 3], [/视频|后期/, 1]],
   '知识管理与学习': [[/知识库|Obsidian|笔记|学习方法|认知|读书|Karpathy|RAG|信息源|复利|记忆法|软件|工具|安装|配置|建模|Office|Excel|Word|SolidWorks|Blender|CAD/, 3], [/知识|学习/, 1]],
@@ -115,9 +117,25 @@ const SUB_RULES = {
   ],
   'AI工具与编程': [
     ['AI·编程与Agent', /编程|代码|Agent|Skill|MCP|Claude Code|Codex|OpenClaw|开源|GitHub|harness|前端|接口|CLI/],
-    ['AI·提示词与工作流', /提示词|prompt|咒语|工作流|workflow|自动化|流程|模板|SOP/],
+    ['AI·提示词技巧', /提示词|prompt|咒语/],
+    ['AI·Skill与工作流', /工作流|workflow|自动化|流程|模板|SOP/],
     ['AI·模型与产品', /模型|GPT|Gemini|DeepSeek|产品|评测|对比|实测|发布会|开源项目/],
-    ['AI·图像与视频生成', /生图|图像|视频生成|出图|漫剧|短片|换装|首尾帧|数字人|动效|Remotion|HyperFrames|seedance|krea/],
+    ['AI·角色与二次元', /二次元|角色|cos|动漫|人设图/],
+    ['AI·人像与写真', /人像|写真|自拍|头像/],
+    ['AI·风景与场景', /风景|场景|背景|空镜/],
+    ['AI·产品与电商', /产品图|主图|电商|商品/],
+  ],
+  '图像生成': [
+    ['图像生成·角色与二次元', /二次元|角色|cos|动漫|人设图/],
+    ['图像生成·人像与写真', /人像|写真|自拍|头像/],
+    ['图像生成·风景与场景', /风景|场景|背景|空镜/],
+    ['图像生成·产品与电商', /产品图|主图|电商|商品/],
+  ],
+  '视频生成': [
+    ['视频生成·角色与二次元', /二次元|角色|cos|动漫|人设/],
+    ['视频生成·人像与写真', /人像|写真|数字人|口播人/],
+    ['视频生成·风景与场景', /风景|场景|背景|空镜/],
+    ['视频生成·产品与电商', /产品|电商|商品|广告片/],
   ],
   '内容创作与设计': [
     ['设计·PPT与演示', /PPT|幻灯片|演示|汇报|课件/],
@@ -228,21 +246,25 @@ const SYSTEM_PROMPT = [
   '',
   '域判定优先级（按顺序，先命中者优先）：',
   '1) 讲写作方法、拆书、开篇、签约、稿费、作者收益、作者成长/自媒体运营 → 网文写作。',
-  '2) 主题是工具/模型/Agent/提示词/生成能力本身（评测、教程、工作流）→ AI工具与编程。',
-  '3) 主题是“产出交付物”的方法（做 PPT、海报、网页、排版、剪辑成片）→ 内容创作与设计 或 视频与多媒体。',
-  '   但如果“谁在创作”是 AI 工具本身（标题含 Agent/Skill/Claude/Codex/Harness/Remotion/生成，讲提示词、自动生成、自动剪辑的工作流）→ AI工具与编程，子主题优先 图像与视频生成 或 提示词与工作流。',
+  '2) 讲 AI 生成**画面**本身（文生图、出图、换图、参考图、分镜图、角色设定图）→ 图像生成。',
+  '3) 讲 AI 生成**视频**本身（文生视频、图生视频、数字人、漫剧、首尾帧、动效成片）→ 视频生成。',
+  '4) 主题是工具/模型/Agent/提示词/Skill 与工作流本身（评测、教程、流程搭建）→ AI工具与编程。',
+  '5) 主题是“产出交付物”的方法（做 PPT、海报、网页、排版、剪辑成片）→ 内容创作与设计 或 视频与多媒体。',
   '   反过来，讲人工技法（拍摄运镜、手工剪辑、调色、排版设计思路）→ 视频与多媒体 或 内容创作与设计，即使提到 AI 也只是辅助。',
-  '4) 软件安装、配置、建模、办公软件操作 → 知识管理与学习（子主题：软件与工具）。',
-  '5) 影视/游戏/动漫作品解读 → 生活与娱乐（子主题：影视与游戏）；讲“把小说改编成短剧的写法” → 网文写作（题材与类型）。',
-  '6) 日常生活、心理成长、穿搭、美食、旅行 → 生活与娱乐。',
-  '7) 已失效、纯数字、无任何可读信息 → 只给 无关内容（独占，不要加任何别的标签）。',
+  '6) 软件安装、配置、建模、办公软件操作 → 知识管理与学习（子主题：软件与工具）。',
+  '7) 影视/游戏/动漫作品解读 → 生活与娱乐（子主题：影视与游戏）；讲“把小说改编成短剧的写法” → 网文写作（题材与类型）。',
+  '8) 日常生活、心理成长、穿搭、美食、旅行 → 生活与娱乐。',
+  '9) 已失效、纯数字、无任何可读信息 → 只给 无关内容（独占，不要加任何别的标签）。',
+  '内容域只能给 1 个：同时像 图像生成 和 视频生成 时，选更贴近标题动作的那个，不要两个都给。',
   '',
   '子主题线索：',
   '网文·情节结构=冲突/伏笔/高潮/结构/主线；网文·爽点与节奏=爽点/期待感/节奏/追读/完读率；网文·人物塑造=人设/角色/主角/配角/反派；',
   '网文·文笔与描写=描写/视角/叙述/台词/表达；网文·世界观设定=世界观/设定/金手指/力量体系；网文·题材与类型=题材/类型/流派；',
   '网文·拆书与案例=拆书/拆解/案例分析；网文·开篇与钩子=开篇/开头/黄金三章；网文·大纲与规划=大纲/细纲/提纲；',
   '网文·签约与推荐=签约/推荐/榜单/编辑；网文·收益与版权=稿费/收益/分成/版权/盗版；网文·作者运营=入行/心态/作者成长/平台生态；',
-  'AI·编程与Agent=代码/Agent/Skill/MCP/开源项目；AI·提示词与工作流=提示词/工作流/自动化模板；AI·模型与产品=模型发布/评测/对比；AI·图像与视频生成=生图/视频生成/漫剧/分镜/动效生成；',
+  'AI·编程与Agent=代码/Agent/Skill/MCP/开源项目；AI·提示词技巧=提示词写法/模板/提问技巧；AI·Skill与工作流=Skill/插件/自动化流程/MCP 搭建；AI·模型与产品=模型发布/评测/对比；AI·角色与二次元=二次元角色/cos 角色；AI·人像与写真=人像/写真/头像；AI·风景与场景=风景/场景/背景；AI·产品与电商=产品图/电商主图；',
+  '图像生成·角色与二次元=二次元角色/立绘；图像生成·人像与写真=人像/写真/头像出图；图像生成·风景与场景=风景/场景/背景图；图像生成·产品与电商=产品图/电商主图；',
+  '视频生成·角色与二次元=二次元角色动态/漫剧角色；视频生成·人像与写真=数字人/人像视频；视频生成·风景与场景=风景空镜/场景短片；视频生成·产品与电商=产品广告片/电商视频；',
   '设计·PPT与演示=PPT/幻灯片/演示；设计·网页与动效=网页/前端/动效/原型；设计·视觉与海报=海报/排版/封面图/视觉；',
   '视频·剪辑与后期=剪辑/后期/转场；视频·拍摄与运镜=拍摄/运镜/口播/机位；视频·调色与灯光=调色/灯光/布光；',
   '知识·笔记与知识库=知识库/笔记/Obsidian/RAG；知识·学习方法与认知=学习方法/认知/读书；知识·软件与工具=软件安装/建模/办公软件；',
@@ -378,24 +400,29 @@ async function classifyWithLlm(row) {
   picked = picked.filter((t) => (byName.get(t) || {}).axis !== 'P');
   if (platformTag) picked.unshift(platformTag);
   const domainTags = picked.filter((t) => (byName.get(t) || {}).axis === 'A');
-  const dom = domainTags[0] || '';
-  // 模型一个域都没给（典型：已失效/纯数字/无信息）→ 无关内容独占，不附平台。
+  const dom = domainTags[0] || '';  // 模型一个域都没给（典型：已失效/纯数字/无信息）→ 无关内容独占，不附平台。
   if (!dom) {
     // --merge（巡检入库即打标）：判不出就整条不动，不把既有标签也清掉。
     if (cfg.merge) return { tags: JSON.parse(row.tags || '[]'), domain: '', subs: [], form: '' };
     return { tags: [T('无关内容')], domain: '无关内容', subs: [], form: '' };
   }
-  // 子主题必须属于所选域：跨域的直接丢弃（模型偶尔会给对不上的子主题）。
+  // 子主题必须属于所选域：跨域的直接丢弃（模型偶尔会给对不上的子主题）；域只留第一个（否则会写出双域）。
   const kept = picked.filter((t) => {
     const e = byName.get(t);
-    return !e || e.axis !== 'A2' || !dom || e.parent === dom;
+    if (!e) return true;
+    if (e.axis === 'A') return t === dom;
+    return e.axis !== 'A2' || e.parent === dom;
   });
   const subs = kept.filter((t) => (byName.get(t) || {}).axis === 'A2');
   if (!cfg.merge) return { tags: kept, domain: dom, subs, form: '' };
   // 只换内容轴：平台标签、导入标签、其它轴原样保留。
   const old = JSON.parse(row.tags || '[]');
-  const rest = old.filter((t) => !CONTENT_AXES.has((byName.get(t) || {}).axis));
-  return { tags: [...new Set([...rest, ...kept])], domain: dom, subs, form: '' };
+  const axisOf = (t) => (byName.get(t) || {}).axis;
+  // 已有的形态不重掷：只在原本没有 D 时才收模型的 D（补 A 域的那轮，D 全都已经判好）。
+  const hasForm = old.some((t) => axisOf(t) === 'D');
+  const rest = old.filter((t) => !CONTENT_AXES.has(axisOf(t)) || (hasForm && axisOf(t) === 'D'));
+  const incoming = hasForm ? kept.filter((t) => axisOf(t) !== 'D') : kept;
+  return { tags: [...new Set([...rest, ...incoming])], domain: dom, subs, form: '' };
 }
 
 /* ── 只补内容形态（--only-missing D）────────────────────────────── */
@@ -483,7 +510,6 @@ const TOPIC_HINTS = {
   'AI·Skill与工作流': '做可复用的产物：Skill、插件、自动化流程、agent 工作流、MCP 搭建',
   'AI·工具教程': '教怎么用某个 AI 软件/工具：Claude Code、某 AI 应用、某网站的操作步骤',
   'AI·编程与Agent': '写代码、写 agent、调用模型 API、开源项目',
-  'AI·图像与视频生成': '生图、生视频、换图、数字人、图生视频',
   'AI·模型与产品': '某个模型/产品的评测、发布会、能力对比',
   'AI·行业与职业': '谈 AI 这个行业/这件事本身：AI 科普、AI 入门、AI 与职业、AI 变现、AI 对行业的影响'
 };
@@ -506,6 +532,9 @@ async function classifyTopicsWithLlm(row) {
   const old = JSON.parse(row.tags || '[]');
   const domain = old.find((t) => (byName.get(t) || {}).axis === 'A') || '';
   const allowed = pool.entries.filter((e) => e.axis === 'A2' && e.parent === domain && e.name !== cfg.replaceTopic);
+  // 这个域没有题材：整条跳过。否则模型只能编造，编出来的全被 parent 校验丢掉，
+  // 写库时那条 `[...old.filter(不是 A2), ...picked]` 会把素材原有的题材一起清掉（ADR 0030）。
+  if (!cfg.free && !allowed.length) return { id: row.id, title: row.title.slice(0, 50), old, tags: old, domain, subs: [], form: '', topics: [], skippedNoTopicPool: true };
   const shortToFull = new Map(allowed.map((e) => [e.label || e.name.split('·').pop(), e.name]));
   const parts = ['标题：' + row.title, '摘要：' + clean(row.desc)];
   if (row.bodyExcerpt) parts.push('正文节选：' + row.bodyExcerpt);

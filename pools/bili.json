@@ -1,10 +1,11 @@
 {
-  "_comment": "视频转录统一池 v8（59 个标签）。P 平台 3 / A 内容域 6 / A2 子主题 41（parent 指向域）/ D 内容形态 8 / J 无关内容 1。v8：AI 域细分——「提示词与工作流」1112 条拆成 提示词技巧 / Skill与工作流 / 工具教程，新增「行业与职业」（AI 科普·入门·变现），旧值删池；形态不新增「工具上新」，工具开源发布并进「工具测评」（见 ADR 0015）。",
+  "_comment": "视频转录统一池 v10（72 个标签）。v10：把 图像生成 / 视频生成 从子主题**提升为内容域**（原地改 axis，不是新增同名标签——池按名字去重），两个新域各自带 4 个题材（角色与二次元 / 人像与写真 / 风景与场景 / 产品与电商），媒介前缀改用域名全称（`视频生成·人像与写真`），因为 `视频·` 已被「视频与多媒体」占用（见 ADR 0030）。P 平台 3 / A 内容域 8 / A2 子主题 52（parent 指向域）/ D 内容形态 8 / J 无关内容 1。v9：AI 域拆+补——「图像与视频生成」拆成 图像生成 / 视频生成，另加 4 个题材，承接旧词表里的「视频生成·X / 图像生成·X」细分（见 ADR 0029）。",
   "name": "视频转录",
   "patterns": [],
   "_priority": [
     "讲写作方法、拆书、开篇、签约收益 → 网文写作；其中平台规则/签约/收益/作者视角归网文子主题。",
-    "讲模型、Agent、提示词、AI 生成 → AI工具与编程；讲人工剪辑、拍摄、调色、口播 → 视频与多媒体。",
+    "讲 AI 生成画面（生图、出图、换图、分镜、参考图）→ 图像生成；讲 AI 生成视频（文生/图生视频、数字人、漫剧、首尾帧）→ 视频生成。",
+    "讲模型、Agent、提示词、Skill/工作流、工具安装与操作 → AI工具与编程；讲人工剪辑、拍摄、调色、口播 → 视频与多媒体。",
     "讲交付物（PPT、海报、网页、排版）→ 内容创作与设计；讲软件安装与操作、建模 → 知识管理与学习·软件与工具。",
     "以上都不沾 → 生活与娱乐；已失效、纯数字、无任何可读信息 → 无关内容。",
     "同一标题出现多个域时，按上面顺序先命中的优先；判不出就只打平台，不硬塞域。"
@@ -15,7 +16,10 @@
     "平台·收益与版权": "网文·收益与版权",
     "平台·自媒体运营": "网文·作者运营",
     "网文·自媒体运营": "网文·作者运营",
-    "AI·图像视频生成": "AI·图像与视频生成",
+    "AI·图像视频生成": "视频生成",
+    "AI·图像与视频生成": "视频生成",
+    "AI·图像生成": "图像生成",
+    "AI·视频生成": "视频生成",
     "出镜展示": "作品展示",
     "特效展示": "作品展示",
     "氛围短片": "作品展示",
@@ -32,6 +36,8 @@
     { "name": "AI工具与编程",   "axis": "A", "sort_order": 110 },
     { "name": "内容创作与设计", "axis": "A", "sort_order": 120 },
     { "name": "视频与多媒体",   "axis": "A", "sort_order": 130 },
+    { "name": "图像生成",       "axis": "A", "sort_order": 135 },
+    { "name": "视频生成",       "axis": "A", "sort_order": 140 },
     { "name": "知识管理与学习", "axis": "A", "sort_order": 150 },
     { "name": "生活与娱乐",     "axis": "A", "sort_order": 160 },
 
@@ -50,11 +56,14 @@
 
     { "name": "AI·编程与Agent",    "axis": "A2", "parent": "AI工具与编程", "sort_order": 300 },
     { "name": "AI·模型与产品",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 320 },
-    { "name": "AI·图像与视频生成", "axis": "A2", "parent": "AI工具与编程", "sort_order": 330 },
     { "name": "AI·行业与职业",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 340, "added_by": "manual" },
     { "name": "AI·提示词技巧",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 350, "added_by": "manual" },
     { "name": "AI·Skill与工作流",   "axis": "A2", "parent": "AI工具与编程", "sort_order": 360, "added_by": "manual" },
     { "name": "AI·工具教程",       "axis": "A2", "parent": "AI工具与编程", "sort_order": 370, "added_by": "manual" },
+    { "name": "AI·角色与二次元",   "axis": "A2", "parent": "AI工具与编程", "sort_order": 380, "added_by": "manual" },
+    { "name": "AI·人像与写真",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 385, "added_by": "manual" },
+    { "name": "AI·风景与场景",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 390, "added_by": "manual" },
+    { "name": "AI·产品与电商",     "axis": "A2", "parent": "AI工具与编程", "sort_order": 395, "added_by": "manual" },
 
     { "name": "设计·PPT与演示",  "axis": "A2", "parent": "内容创作与设计", "sort_order": 400 },
     { "name": "设计·网页与动效", "axis": "A2", "parent": "内容创作与设计", "sort_order": 410 },
@@ -63,6 +72,16 @@
     { "name": "视频·剪辑与后期", "axis": "A2", "parent": "视频与多媒体", "sort_order": 500 },
     { "name": "视频·拍摄与运镜", "axis": "A2", "parent": "视频与多媒体", "sort_order": 510 },
     { "name": "视频·调色与灯光", "axis": "A2", "parent": "视频与多媒体", "sort_order": 520 },
+
+    { "name": "图像生成·角色与二次元", "axis": "A2", "parent": "图像生成", "sort_order": 540, "added_by": "manual" },
+    { "name": "图像生成·人像与写真",   "axis": "A2", "parent": "图像生成", "sort_order": 545, "added_by": "manual" },
+    { "name": "图像生成·风景与场景",   "axis": "A2", "parent": "图像生成", "sort_order": 550, "added_by": "manual" },
+    { "name": "图像生成·产品与电商",   "axis": "A2", "parent": "图像生成", "sort_order": 555, "added_by": "manual" },
+
+    { "name": "视频生成·角色与二次元", "axis": "A2", "parent": "视频生成", "sort_order": 560, "added_by": "manual" },
+    { "name": "视频生成·人像与写真",   "axis": "A2", "parent": "视频生成", "sort_order": 565, "added_by": "manual" },
+    { "name": "视频生成·风景与场景",   "axis": "A2", "parent": "视频生成", "sort_order": 570, "added_by": "manual" },
+    { "name": "视频生成·产品与电商",   "axis": "A2", "parent": "视频生成", "sort_order": 575, "added_by": "manual" },
 
     { "name": "知识·笔记与知识库", "axis": "A2", "parent": "知识管理与学习", "sort_order": 700 },
     { "name": "知识·学习方法与认知", "axis": "A2", "parent": "知识管理与学习", "sort_order": 710 },

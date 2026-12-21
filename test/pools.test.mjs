@@ -164,3 +164,34 @@ test('AI 生图参考池：48 个已归轴的标签全在，五轴计数固定�
   assert.equal(new Set(pool.tags.map((t) => t.name)).size, pool.tags.length, '标签名不重复');
   assert.ok(pool.tags.every((t) => Number.isFinite(t.sort_order)), '每个标签要有 sort_order（候选顺序）');
 });
+
+// 视频转录池的升域契约（ADR 0030）：图像生成 / 视频生成 是内容域，各自带 4 个题材。
+// 池按标签名去重（normalizePool 对同名后者静默丢弃），所以「同名同时在 A 和 A2」是查不出来的坏数据。
+test('视频转录池：图像生成 / 视频生成 是内容域且各带 4 个题材', () => {
+  const pool = JSON.parse(fs.readFileSync(new URL('../pools/bili.json', import.meta.url), 'utf8'));
+  assert.equal(pool.name, '视频转录');
+
+  const byAxis = {};
+  for (const tag of pool.tags) byAxis[tag.axis] = (byAxis[tag.axis] || 0) + 1;
+  // 数字写死：轴归属变了说明词表被改过，应该有人明确改这个断言。
+  assert.deepEqual(byAxis, { P: 3, A: 8, A2: 52, D: 8, J: 1 });
+
+  const domains = pool.tags.filter((t) => t.axis === 'A').map((t) => t.name);
+  for (const moved of ['图像生成', '视频生成']) {
+    assert.ok(domains.includes(moved), moved + ' 应该是内容域');
+  }
+  assert.ok(!domains.some((d) => d.includes('·')), '域名不带 ·（否则和「域·题材」的命名撞车）');
+
+  const subsOf = (d) => pool.tags.filter((t) => t.axis === 'A2' && t.parent === d);
+  assert.equal(subsOf('图像生成').length, 4, '图像生成下 4 个题材');
+  assert.equal(subsOf('视频生成').length, 4, '视频生成下 4 个题材');
+  assert.equal(new Set(pool.tags.map((t) => t.name)).size, pool.tags.length, '标签名不重复');
+
+  const names = pool.tags.map((t) => t.name);
+  for (const tag of pool.tags.filter((t) => t.axis === 'A2')) {
+    assert.ok(names.includes(tag.parent), '子主题的 parent 必须存在：' + tag.name);
+  }
+  for (const [from, to] of Object.entries(pool.aliases || {})) {
+    assert.ok(names.includes(to), '别名目标必须存在：' + from + ' → ' + to);
+  }
+});
