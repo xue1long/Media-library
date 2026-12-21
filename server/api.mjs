@@ -238,7 +238,7 @@ function normalizeLlmProviders(list, existing) {
   return out;
 }
 
-export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir }) {
+export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir, plugins }) {
   // 各平台的登录态文件：B站、小红书各一份，互不相干。放机器私有目录，不进同步盘。
   const privateRoot = privateDir || path.join(root, '.local');
   const biliCookieFile = () => path.join(privateRoot, 'bili-cookies.txt');
@@ -406,6 +406,10 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
     const method = req.method || 'GET';
 
     try {
+      // 插件：/api/plugins 整段独占（列表 + 装卸 + 各插件自己的路由），在核心 if-chain 之前拦掉。
+      if (plugins && (p === '/api/plugins' || p.startsWith('/api/plugins/'))) {
+        return await plugins.handle(req, res, p, url);
+      }
       // 来源监控：GET 列表 / POST 添加 / PATCH 改 / DELETE 删 / POST run 立即跑。
       // kind=space 是 UP 主空间，kind=album 是收藏夹（收藏夹清单以 tools/favorites/albums.json 为准），
       // kind=board 是榜单（Midjourney 探索榜，只有一个，来源与集合都写死）。
@@ -723,6 +727,33 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
         touch();
         return sendJson(req, res, report);
       }
+      if (method === 'POST' && p === '/api/assets/bulk') {
+        const body = await readBody(req);
+        const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+        if (!ids.length) return sendJson(req, res, { error: '缺少素材编号' }, 400);
+        // 只做「给一批素材写同一个值」：评分、收藏。不是通用批量编辑器（批量改标签走工具那条路）。
+        const patch = {};
+        if (body.rating !== undefined) {
+          const n = Math.round(Number(body.rating));
+          patch.rating = Number.isFinite(n) ? Math.max(0, Math.min(5, n)) : 0;
+        }
+        if (body.favorite !== undefined) patch.favorite = !!body.favorite;
+        if (!Object.keys(patch).length) return sendJson(req, res, { error: '没有要改的字段' }, 400);
+        const failed = [];
+        for (const id of ids) {
+          const asset = getAsset(db, id);
+          if (!asset) { failed.push(id); continue; }
+          try {
+            const updated = writeAsset(db, id, patch, { humanFields: HUMAN_FIELDS });
+            writeFilesFor(updated, patch);
+          } catch (err) {
+            failed.push(id);
+          }
+        }
+        touch();
+        return sendJson(req, res, { updated: ids.length - failed.length, failed });
+      }
+
       if (method === 'POST' && p === '/api/assets') {
         return uploadAsset(req, res, url);
       }

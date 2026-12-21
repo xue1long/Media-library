@@ -1,0 +1,8 @@
+{
+  "id": "tag-audit",
+  "name": "打标池体检",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "index.mjs",
+  "ui": "ui.js"
+}

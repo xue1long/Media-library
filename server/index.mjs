@@ -9,6 +9,7 @@ import { ensureLayout, cleanIncoming } from './assetdir.mjs';
 import { seedFromPrototype } from './seed.mjs';
 import { createApi } from './api.mjs';
 import { startWatcher } from './watch.mjs';
+import { createPlugins } from './plugins.mjs';
 import { snapshotLibrary, warnConflictCopies, warnOtherWriter } from './library-guard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,21 +22,28 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.gif': 'image/gif', '.ico': 'image/x-icon', '.avif': 'image/avif',
-  '.mp4': 'video/mp4', '.md': 'text/markdown; charset=utf-8'
+  '.mp4': 'video/mp4', '.md': 'text/markdown; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8'
 };
 
-function serveStatic(req, res, root) {
+function serveStatic(req, res, root, plugins) {
   const url = new URL(req.url, 'http://127.0.0.1');
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === '/') pathname = '/index.html';
 
-  const allowed = STATIC_FILES.has(pathname) || STATIC_DIRS.includes(pathname.split('/')[1]);
+  // 插件自带的前端脚本从插件目录出，不经过仓库根的静态白名单。
+  const pluginFile = pathname.startsWith('/plugins/') ? plugins.resolveAsset(pathname) : null;
+  if (pathname.startsWith('/plugins/') && !pluginFile) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('404');
+  }
+
+  const allowed = pluginFile || STATIC_FILES.has(pathname) || STATIC_DIRS.includes(pathname.split('/')[1]);
   if (!allowed) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('404');
   }
-  const file = path.resolve(root, '.' + pathname);
-  if (!file.startsWith(root + path.sep) || file.includes('..' + path.sep)) {
+  const file = pluginFile || path.resolve(root, '.' + pathname);
+  if (!pluginFile && (!file.startsWith(root + path.sep) || file.includes('..' + path.sep))) {
     res.writeHead(403).end('403');
     return;
   }
@@ -47,6 +55,13 @@ function serveStatic(req, res, root) {
   if (!stat.isFile()) {
     res.writeHead(404).end('404');
     return;
+  }
+  // 插件界面入口：注入它的 ui.js，插件自己调 AtlasPlugins.register()（见 js/plugins.js）。
+  const uiTags = pathname === '/index.html' ? plugins.uiTags() : [];
+  if (uiTags.length) {
+    const tags = uiTags.map((u) => '<script src="' + u + '"></script>').join('\n');
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
+    return res.end(fs.readFileSync(file, 'utf8').replace('</body>', tags + '\n</body>'));
   }
   res.writeHead(200, {
     'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
@@ -60,7 +75,7 @@ function serveStatic(req, res, root) {
 process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
 process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
 
-export function startServer({
+export async function startServer({
   port = Number(process.env.PORT || 7788),
   host = process.env.HOST || '127.0.0.1',
   root = ROOT,
@@ -70,6 +85,7 @@ export function startServer({
   // 外部数据源一律显式传，不给默认值：项目自包含，换台机器不该悄悄读到别人的目录。
   eagleDir = process.env.EAGLE_LIB || '',
   poolsDir = process.env.POOLS_DIR || path.join(root, 'pools'),
+  pluginsDir = process.env.PLUGINS_DIR || path.join(root, 'plugins'),
   skillsDir = '',
   seed = true,
   watch = true
@@ -90,7 +106,10 @@ export function startServer({
   }
   const releaseLock = guarded ? warnOtherWriter(libraryDir) : () => {};
   const seedResult = seed ? seedFromPrototype(db, root) : { seeded: 0, skipped: true };
-  const api = createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir });
+  // 插件：启动时扫一遍并加载。装完要重启才生效——ESM 模块缓存 + 重复注册的失败模式比重启两秒贵（ADR 0031）。
+  const plugins = createPlugins({ dir: pluginsDir, libraryDir, privateDir });
+  await plugins.load();
+  const api = createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir, skillsDir, plugins });
   // 来源监控的定时器：每分钟看一次有没有到点的监控对象。WATCH=0 可关掉（测试/离线时）。
   const watching = (watch && process.env.WATCH !== '0')
     ? startWatcher({
@@ -103,7 +122,7 @@ export function startServer({
 
   const server = http.createServer((req, res) => {
     api(req, res).then((handled) => {
-      if (!handled && !res.headersSent && !res.writableEnded) serveStatic(req, res, root);
+      if (!handled && !res.headersSent && !res.writableEnded) serveStatic(req, res, root, plugins);
     }).catch((err) => {
       console.error('[server]', err);
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
