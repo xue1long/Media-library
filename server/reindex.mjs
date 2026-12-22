@@ -21,11 +21,22 @@ export function reindexLibrary(db, libraryDir, { dryRun = false } = {}) {
   const libraryMeta = readLibraryMeta(libraryDir);
   const collections = Array.isArray(libraryMeta.collections) ? libraryMeta.collections : [];
 
-  /** 绝对路径 → 落库形态（库内用相对路径）。 */
-  function relInside(p) {
-    if (!p || !path.isAbsolute(p)) return p;
+  /**
+   * 绝对路径 → 落库形态（库内用相对路径）。
+   * 指向自身 items/<id> 的旧库绝对路径也规范成相对路径，避免搬家后从 metadata.json 读回旧路径。
+   * 其它库外绝对路径（如 Eagle 库）原样保留（ADR 0027）。
+   */
+  function relInside(p, id) {
+    if (!p || typeof p !== 'string' || !path.isAbsolute(p)) return p;
     const rel = path.relative(libraryDir, p);
-    return rel && !rel.startsWith('..') ? rel.split(path.sep).join('/') : p;
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep).join('/');
+    if (id) {
+      const parts = p.split(/[\\/]+/).filter(Boolean);
+      if (parts.length >= 2 && parts[parts.length - 1] === id && parts[parts.length - 2] === 'items') {
+        return itemRelDir(id);
+      }
+    }
+    return p;
   }
 
   /** 一条素材目录 → 一行索引记录。缺什么按"能从目录里推出来"的规则补，推不出就留空。 */
@@ -53,7 +64,7 @@ export function reindexLibrary(db, libraryDir, { dryRun = false } = {}) {
     }
 
     const origin = meta.origin
-      ? { ...meta.origin, path: relInside(meta.origin.path) }
+      ? { ...meta.origin, path: relInside(meta.origin.path, id) }
       : { system: 'upload', id, path: itemRelDir(id), file: original, missing: false };
 
     // 缩略图状态：自生成的 thumb.webp、迁移带进来的 thumb-<原名>、老布局的 origin.thumbs 都算有图。
@@ -152,7 +163,10 @@ export function reindexLibrary(db, libraryDir, { dryRun = false } = {}) {
     }
     for (const id of listTrashIds(libraryDir)) {
       tally.scanned += 1;
-      const result = applyOne(id, trashDirPath(libraryDir, id), now);
+      // 已存在的回收站记录保留原 deletedAt，避免每次 reindex 刷新删除时间。
+      const current = getAsset(db, id);
+      const deletedAt = (current && current.deletedAt) || now;
+      const result = applyOne(id, trashDirPath(libraryDir, id), deletedAt);
       if (result === 'skipped') { tally.skipped += 1; skipped.push(id); }
       else { tally[result] += 1; if (result !== 'unchanged') tally.trashed += 1; }
     }

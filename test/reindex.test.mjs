@@ -110,6 +110,78 @@ test('再跑一遍是幂等的（没有变化就不重写）', () => {
   fs.rmSync(lib, { recursive: true, force: true });
 });
 
+test('旧库与当前库绝对 origin.path 规范为相对 items/<id>，重复 reindex 幂等', () => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
+  ensureLayout(lib);
+  const oldAbs = path.join('C:\\', 'old', 'library', 'items', 'AW-0030');
+  makeItem(lib, 'AW-0030', {
+    meta: { title: '旧库绝对路径', origin: { system: 'bili', id: 'b30', path: oldAbs } }
+  });
+  const currentAbs = path.resolve(lib, 'items', 'AW-0031');
+  makeItem(lib, 'AW-0031', {
+    meta: { title: '当前库绝对路径', origin: { system: 'bili', id: 'b31', path: currentAbs } }
+  });
+  const metaBefore = fs.readFileSync(path.join(itemDir(lib, 'AW-0030'), META_FILE), 'utf8');
+
+  const first = reindex(lib);
+  assert.equal(first.added, 2);
+  const db = openDb(lib);
+  const raw = (id) => JSON.parse(db.prepare('SELECT origin FROM assets WHERE id = ?').get(id).origin);
+  assert.equal(raw('AW-0030').path, 'items/AW-0030');
+  assert.equal(raw('AW-0031').path, 'items/AW-0031');
+  assert.ok(!path.isAbsolute(raw('AW-0030').path) && !raw('AW-0030').path.includes(':'), '落库不含盘符/绝对路径');
+  assert.equal(getAsset(db, 'AW-0030').origin.path, path.join(lib, 'items', 'AW-0030'));
+  assert.equal(getAsset(db, 'AW-0031').origin.path, path.join(lib, 'items', 'AW-0031'));
+  db.close();
+  assert.equal(fs.readFileSync(path.join(itemDir(lib, 'AW-0030'), META_FILE), 'utf8'), metaBefore, 'reindex 不修改磁盘 metadata.json');
+
+  const second = reindex(lib);
+  assert.equal(second.updated, 0);
+  assert.equal(second.unchanged, 2);
+  fs.rmSync(lib, { recursive: true, force: true });
+});
+
+test('库外绝对 origin.path（非自身 items/<id>）原样保留', () => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
+  ensureLayout(lib);
+  const external = 'E:\\学龙.library\\images\\ABC.info';
+  makeItem(lib, 'AW-0040', {
+    meta: { title: 'Eagle 来源', origin: { system: 'eagle', id: 'e40', path: external } }
+  });
+
+  reindex(lib);
+  const db = openDb(lib);
+  const raw = JSON.parse(db.prepare('SELECT origin FROM assets WHERE id = ?').get('AW-0040').origin);
+  assert.equal(raw.path, external);
+  assert.equal(getAsset(db, 'AW-0040').origin.path, external);
+  db.close();
+  fs.rmSync(lib, { recursive: true, force: true });
+});
+
+test('回收站条目重复 reindex 幂等，保留原 deletedAt', () => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
+  ensureLayout(lib);
+  makeItem(lib, 'AW-0050', { meta: { title: '要删的' } });
+  moveToTrash(lib, 'AW-0050');
+
+  const first = reindex(lib);
+  assert.equal(first.added, 1);
+  let db = openDb(lib);
+  const deletedAt = db.prepare('SELECT deletedAt FROM assets WHERE id = ?').get('AW-0050').deletedAt;
+  assert.ok(deletedAt, '第一次进入回收站要有 deletedAt');
+  db.close();
+
+  const second = reindex(lib);
+  assert.equal(second.updated, 0);
+  assert.equal(second.trashed, 0);
+  assert.equal(second.unchanged, 1);
+  db = openDb(lib);
+  assert.equal(db.prepare('SELECT deletedAt FROM assets WHERE id = ?').get('AW-0050').deletedAt, deletedAt, 'deletedAt 不被刷新');
+  assert.ok(getAsset(db, 'AW-0050').deletedAt);
+  db.close();
+  fs.rmSync(lib, { recursive: true, force: true });
+});
+
 test('半成品目录（没有 metadata.json）跳过并报出来，不挡其它素材', () => {
   const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reindex-'));
   ensureLayout(lib);
