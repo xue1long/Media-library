@@ -25,7 +25,7 @@ const MIME = {
   '.mp4': 'video/mp4', '.md': 'text/markdown; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8'
 };
 
-function serveStatic(req, res, root, plugins) {
+function serveStatic(req, res, root, plugins, pluginsDir) {
   const url = new URL(req.url, 'http://127.0.0.1');
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === '/') pathname = '/index.html';
@@ -37,18 +37,29 @@ function serveStatic(req, res, root, plugins) {
     return res.end('404');
   }
 
-  const allowed = pluginFile || STATIC_FILES.has(pathname) || STATIC_DIRS.includes(pathname.split('/')[1]);
+  const directory = pathname.split('/')[1];
+  const entry = STATIC_FILES.has(pathname);
+  const allowed = pluginFile || entry || STATIC_DIRS.includes(directory);
   if (!allowed) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('404');
   }
-  const file = pluginFile || path.resolve(root, '.' + pathname);
-  if (!pluginFile && (!file.startsWith(root + path.sep) || file.includes('..' + path.sep))) {
+  const requested = pluginFile || path.resolve(root, '.' + pathname);
+  if (!pluginFile && !entry && !requested.startsWith(path.resolve(root, directory) + path.sep)) {
     res.writeHead(403).end('403');
     return;
   }
-  let stat;
-  try { stat = fs.statSync(file); } catch {
+  let file, stat;
+  try {
+    // 以白名单目录本身为边界，目录链接和插件内部的链接都不能越界。
+    const base = fs.realpathSync(pluginFile ? pluginsDir : root);
+    const allowedPath = path.join(base, pluginFile ? pathname.split('/')[2] : directory);
+    file = fs.realpathSync(requested);
+    if (entry ? file !== allowedPath : !file.startsWith(allowedPath + path.sep)) {
+      return res.writeHead(403).end('403');
+    }
+    stat = fs.statSync(file);
+  } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('404');
   }
@@ -122,7 +133,7 @@ export async function startServer({
 
   const server = http.createServer((req, res) => {
     api(req, res).then((handled) => {
-      if (!handled && !res.headersSent && !res.writableEnded) serveStatic(req, res, root, plugins);
+      if (!handled && !res.headersSent && !res.writableEnded) serveStatic(req, res, root, plugins, pluginsDir);
     }).catch((err) => {
       console.error('[server]', err);
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });

@@ -373,11 +373,12 @@ export function upsertCollection(db, { name, sort = 0, tidySkill = '', decompose
 }
 
 /** 重命名 = 改表名 + 全库改素材归属，同一事务（否则出现指向不存在集合的素材）。 */
-export function renameCollection(db, oldName, newName) {
+export function renameCollection(db, oldName, newName, syncFiles) {
   if (!collectionExists(db, oldName)) return false;
   transaction(db, () => {
     db.prepare('UPDATE collections SET name = ? WHERE name = ?').run(newName, oldName);
     db.prepare('UPDATE assets SET collection = ? WHERE collection = ?').run(newName, oldName);
+    syncFiles?.();
   });
   return true;
 }

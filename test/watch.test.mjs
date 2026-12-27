@@ -138,6 +138,45 @@ test('巡检：首次全导、第二次只导水位之后的新视频', async ()
   db2.close();
 });
 
+test('空间巡检：字幕风控中断后保留水位，重试同一批补齐且不重复', async (t) => {
+  const db = openDb(libraryDir);
+  t.after(() => db.close());
+  const { target } = addWatchTarget(db, { sourceId: '556', name: '风控重试' });
+  const previous = '2026-06-01T00:00:00';
+  markWatchRun(db, target.id, { status: 'ok', watermark: previous });
+  const notes = Array.from({ length: 6 }, (_, i) => ({
+    note_id: 'BV1retry' + i, title: '投稿 ' + i, is_video: true, cover: '', body: '简介',
+    published_at: '2026-06-0' + (7 - i) + 'T00:00:00'
+  }));
+  let blocked = true;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(blocked ? { code: -412 } : { code: 0, data: {} }));
+  const run = () => runWatchTarget(db, target.id, {
+    libraryDir, cookieFile: path.join(libraryDir, 'bili-cookies.txt'),
+    fetchVideos: async () => ({ notes, total: notes.length, pages: 1 }),
+    tagAfterImport: async () => {}
+  });
+
+  const first = await run();
+  assert.equal(first.stoppedByRateLimit, true);
+  assert.equal(first.imported, 4);
+  assert.equal(first.watermark, previous);
+  assert.equal(getWatchTarget(db, target.id).lastStatus, 'blocked');
+  assert.equal(getWatchTarget(db, target.id).watermark, previous);
+
+  blocked = false;
+  const retry = await run();
+  assert.equal(retry.stoppedByRateLimit, false);
+  assert.equal(retry.imported, 2);
+  assert.equal(getWatchTarget(db, target.id).lastStatus, 'ok');
+  assert.equal(getWatchTarget(db, target.id).watermark, notes[0].published_at);
+  const rows = db.prepare(`
+    SELECT json_extract(origin, '$.id') AS originId FROM assets
+    WHERE json_extract(origin, '$.up.mid') = ? ORDER BY originId
+  `).all(target.sourceId);
+  assert.deepEqual(rows.map(row => row.originId), notes.map(note => 'bilibili:' + note.note_id));
+  assert.equal((await run()).fresh, 0);
+});
+
 test('已经在库里的视频不重复导入，且不覆盖它原来的来源（收藏夹）', async () => {
   const db = openDb(libraryDir);
   const { target } = addWatchTarget(db, { sourceId: '555', name: '重复测试', collection: '视频转录' });

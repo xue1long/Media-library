@@ -36,15 +36,42 @@ export function ensureLayout(libraryDir) {
 
 /** 临时文件 → fsync → 原子替换（管理架构 I9）。 */
 function writeAtomic(file, data) {
+  if (data === null) return fs.rmSync(file, { force: true });
   const tmp = file + '.' + process.pid + '.tmp';
   const fd = fs.openSync(tmp, 'w');
   try {
-    fs.writeFileSync(fd, data);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    try {
+      fs.writeFileSync(fd, data);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
   }
-  fs.renameSync(tmp, file);
+}
+
+/** 同步写入多份文件和索引。只回滚已成功替换的文件，保留原始字节及文件是否存在。 */
+export function withFileRollback(update) {
+  const changed = [];
+  function write(file, data) {
+    const previous = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    writeAtomic(file, data);
+    changed.push({ file, previous });
+  }
+  try {
+    return update(write);
+  } catch (err) {
+    const failures = [];
+    for (const { file, previous } of changed.reverse()) {
+      try { writeAtomic(file, previous); }
+      catch (rollbackErr) { failures.push(rollbackErr.message); }
+    }
+    if (failures.length) throw new Error(err.message + '；文件恢复失败：' + failures.join('、'));
+    throw err;
+  }
 }
 
 function readJson(file, fallback = null) {
@@ -60,14 +87,14 @@ export function readMetaIn(dir) { return readJson(path.join(dir, META_FILE), nul
 export function readMeta(libraryDir, id) { return readMetaIn(itemDir(libraryDir, id)); }
 
 /** 合并写回：认不出的键原样保留（"以后加字段不用改代码"靠这一条）。 */
-export function writeMetaIn(dir, patch) {
+export function writeMetaIn(dir, patch, write = writeAtomic) {
   if (!isDir(dir)) throw new Error('素材目录不存在：' + dir);
   const next = { ...(readMetaIn(dir) || {}) };
   for (const [key, value] of Object.entries(patch || {})) {
     if (value === undefined) continue;
     next[key] = value;
   }
-  writeAtomic(path.join(dir, META_FILE), JSON.stringify(next, null, 2) + '\n');
+  write(path.join(dir, META_FILE), JSON.stringify(next, null, 2) + '\n');
   return next;
 }
 export function writeMeta(libraryDir, id, patch) { return writeMetaIn(itemDir(libraryDir, id), patch); }
@@ -85,7 +112,7 @@ export function readTextsIn(dir, files = null) {
 }
 
 /** 只写传进来的长文本字段；空串/null 删文件（空文件没有意义，还会让"有没有正文"判错）。 */
-export function writeTextsIn(dir, fields = {}) {
+export function writeTextsIn(dir, fields = {}, write = writeAtomic) {
   if (!isDir(dir)) throw new Error('素材目录不存在：' + dir);
   const written = {};
   for (const [field, value] of Object.entries(fields)) {
@@ -93,10 +120,10 @@ export function writeTextsIn(dir, fields = {}) {
     if (!name) continue;
     const file = path.join(dir, name);
     if (value === null || value === undefined || String(value).trim() === '') {
-      fs.rmSync(file, { force: true });
+      write(file, null);
       written[field] = '';
     } else {
-      writeAtomic(file, String(value));
+      write(file, String(value));
       written[field] = String(value);
     }
   }
@@ -248,13 +275,13 @@ export function readLibraryMeta(libraryDir) {
   return { schemaVersion: 1, lastId: 0, collections: [], watch: [], ...meta };
 }
 
-export function writeLibraryMeta(libraryDir, patch) {
+export function writeLibraryMeta(libraryDir, patch, write = writeAtomic) {
   const next = { ...readLibraryMeta(libraryDir) };
   for (const [key, value] of Object.entries(patch || {})) {
     if (value === undefined) continue;
     next[key] = value;
   }
-  writeAtomic(libraryMetaPath(libraryDir), JSON.stringify(next, null, 2) + '\n');
+  write(libraryMetaPath(libraryDir), JSON.stringify(next, null, 2) + '\n');
   return next;
 }
 

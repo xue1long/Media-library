@@ -7,12 +7,12 @@ import {
   getAsset, listAssets, listTrash, insertAsset, writeAsset, trashAsset, restoreAsset,
   purgeAsset, maxAssetNumber, collectionSummary, counts, publicAsset, HUMAN_FIELDS, metaGet, metaSet, localIso,
   createCollection, renameCollection, deleteCollection, reorderCollections, validateCollectionName,
-  collectionExists, ensureCollection, collectionSkill, setCollectionSkill
+  collectionExists, ensureCollection, collectionSkill, setCollectionSkill, transaction
 } from './db.mjs';
 // 一素材一目录：文件是权威，索引是下游（ADR 0028）。
 import {
-  itemDir, itemRelDir, stage, commit, abort, moveToTrash, restoreFromTrash, removeFromTrash,
-  writeMeta, writeMetaIn, writeTexts, nextId as nextAssetId, writeLibraryMeta
+  itemDir, itemRelDir, trashDirPath, stage, commit, abort, moveToTrash, restoreFromTrash, removeFromTrash,
+  META_FILE, TEXT_FILES, writeMetaIn, writeTextsIn, withFileRollback, nextId as nextAssetId, writeLibraryMeta
 } from './assetdir.mjs';
 import { typeFromExt } from './mediatype.mjs';
 import { scanEagle } from './scan.mjs';
@@ -63,7 +63,7 @@ function sendJson(req, res, body, status = 200) {
   res.end(payload);
 }
 
-function sendFile(req, res, file, { download = false } = {}) {
+function sendFile(req, res, file, { download = false, originalName } = {}) {
   let stat;
   try { stat = fs.statSync(file); } catch { return sendJson(req, res, { error: '文件不存在' }, 404); }
   const size = stat.size;
@@ -75,7 +75,10 @@ function sendFile(req, res, file, { download = false } = {}) {
     ETag: etag,
     'Cache-Control': 'no-cache'
   };
-  if (download) headers['Content-Disposition'] = 'attachment; filename="' + encodeURIComponent(path.basename(file)) + '"';
+  if (download) {
+    const name = path.basename(originalName || file);
+    headers['Content-Disposition'] = 'attachment; filename="' + encodeURIComponent(name) + '"';
+  }
 
   if (!download && req.headers['if-none-match'] === etag) {
     res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
@@ -147,9 +150,11 @@ function statsOf(db) {
   };
 }
 
+const RESERVED_UPLOAD_NAMES = new Set([META_FILE, ...Object.values(TEXT_FILES)]);
+
 function safeName(name) {
   const base = path.basename(String(name || 'upload')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
-  return base.slice(-120) || 'upload';
+  return base.slice(-120).replace(/[. ]+$/, '') || 'upload';
 }
 
 /** 原图在哪里：Eagle/上传/生图集看 origin，种子素材看项目内的 src。找不到就是没有。 */
@@ -264,25 +269,47 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
     FILE_META_KEYS.filter((key) => asset[key] !== undefined).map((key) => [key, asset[key]])
   );
 
-  /** 把一次改动落到素材目录；老布局的素材（uploads/gallery 里）还没有素材目录，迁移前不动。 */
-  function writeFilesFor(asset, patch) {
-    const dir = itemDir(libraryDir, asset.id);
-    if (!fs.existsSync(dir)) return false;
-    const metaPatch = {};
-    for (const [key, value] of Object.entries(patch)) {
-      if (!TEXT_KEYS.includes(key)) metaPatch[key] = value;
-    }
-    writeMeta(libraryDir, asset.id, metaPatch);
-    const texts = {};
-    for (const key of TEXT_KEYS) if (key in patch) texts[key] = patch[key];
-    if (Object.keys(texts).length) writeTexts(libraryDir, asset.id, texts);
-    return true;
+  /** 先写权威文件，再提交索引。旧布局没有素材目录，迁移前只写索引。 */
+  function editAsset(id, patch, humanFields = []) {
+    const asset = getAsset(db, id);
+    if (!asset || asset.deletedAt) throw new Error('素材不存在或已移入回收站');
+    return withFileRollback((write) => {
+      const dir = itemDir(libraryDir, id);
+      if (fs.statSync(dir, { throwIfNoEntry: false })) {
+        const metaPatch = {};
+        const texts = {};
+        for (const [key, value] of Object.entries(patch)) {
+          if (TEXT_KEYS.includes(key)) texts[key] = value;
+          else metaPatch[key] = value;
+        }
+        writeMetaIn(dir, metaPatch, write);
+        writeTextsIn(dir, texts, write);
+      }
+      return transaction(db, () => {
+        const updated = writeAsset(db, id, patch, { humanFields });
+        if (!updated) throw new Error('素材索引不存在');
+        return updated;
+      });
+    });
   }
 
   /** 集合树是库的一部分：改完索引同时写穿库根 metadata.json，换台机器打开还在。 */
-  function syncCollections() {
+  function syncCollections(write) {
     writeLibraryMeta(libraryDir, {
       collections: collectionSummary(db).map(({ name, sort, tidySkill, decomposeSkill }) => ({ name, sort, tidySkill, decomposeSkill }))
+    }, write);
+  }
+
+  function renameCollectionAndFiles(current, name) {
+    const members = db.prepare('SELECT id, deletedAt FROM assets WHERE collection = ? ORDER BY id').all(current);
+    withFileRollback((write) => {
+      for (const { id, deletedAt } of members) {
+        const dir = deletedAt ? trashDirPath(libraryDir, id) : itemDir(libraryDir, id);
+        if (fs.statSync(dir, { throwIfNoEntry: false })) writeMetaIn(dir, { collection: name }, write);
+      }
+      if (!renameCollection(db, current, name, () => syncCollections(write))) {
+        throw new Error('集合不存在');
+      }
     });
   }
 
@@ -329,6 +356,10 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
 
   async function uploadAsset(req, res, url) {
     const name = safeName(url.searchParams.get('name'));
+    // 保留扩展名供预览使用，避免原件和素材目录的元数据、长文本或缩略图重名。
+    const lower = name.toLowerCase();
+    const reserved = RESERVED_UPLOAD_NAMES.has(lower) || /^thumb(\.\d+)?\.webp(\.tmp)?$/.test(lower);
+    const file = reserved ? 'original-' + name : name;
     const collection = url.searchParams.get('collection') || '';
     const source = url.searchParams.get('source') || '来源不明';
     const ext = (name.split('.').pop() || '').toLowerCase();
@@ -336,7 +367,7 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
     const id = nextAssetId(libraryDir, maxAssetNumber(db));
     // 先写 .incoming/<id>/，整条素材写完再原子 rename 成 items/<id>/：目录出现 = 素材存在。
     const dir = stage(libraryDir, id);
-    const target = path.join(dir, name);
+    const target = path.join(dir, file);
     const tmp = target + '.part';
 
     let bytes = 0;
@@ -384,7 +415,10 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
       src: null,
       colour: null,
       thumb: typeFromExt(ext) === 'video' ? 'video' : 'none',
-      origin: { system: 'upload', id, path: itemRelDir(id), file: name, thumb: null, missing: false },
+      origin: {
+        system: 'upload', id, path: itemRelDir(id), file, thumb: null, missing: false,
+        ...(reserved ? { originalName: name } : {})
+      },
       importBatch: 'upload-' + at,
       dirty: [],
       deletedAt: null,
@@ -741,11 +775,8 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
         if (!Object.keys(patch).length) return sendJson(req, res, { error: '没有要改的字段' }, 400);
         const failed = [];
         for (const id of ids) {
-          const asset = getAsset(db, id);
-          if (!asset) { failed.push(id); continue; }
           try {
-            const updated = writeAsset(db, id, patch, { humanFields: HUMAN_FIELDS });
-            writeFilesFor(updated, patch);
+            editAsset(id, patch, HUMAN_FIELDS);
           } catch (err) {
             failed.push(id);
           }
@@ -792,8 +823,7 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
             return sendJson(req, res, { error: '已存在同名集合' }, 409);
           }
           if (valid.name !== current) {
-            renameCollection(db, current, valid.name);
-            syncCollections();
+            renameCollectionAndFiles(current, valid.name);
             touch();
           }
           return sendJson(req, res, { name: valid.name });
@@ -823,7 +853,10 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
         if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
         const target = resolveOriginal(asset, root, Number(url.searchParams.get('frame') || 0));
         if (!target) return sendJson(req, res, { error: '原始文件不存在' }, 404);
-        return sendFile(req, res, target, { download: url.searchParams.has('download') });
+        return sendFile(req, res, target, {
+          download: url.searchParams.has('download'),
+          originalName: asset.origin?.system === 'upload' ? asset.origin.originalName : undefined
+        });
       }
 
       const filePath = /^\/api\/assets\/([^/]+)\/file-path$/.exec(p);
@@ -838,13 +871,15 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
       const action = /^\/api\/assets\/([^/]+)(?:\/(trash|restore|tidy|decompose))?$/.exec(p);
       if (action) {
         const id = action[1];
-        const asset = getAsset(db, id);
+        let asset = getAsset(db, id);
         if (!asset) return sendJson(req, res, { error: '素材不存在' }, 404);
 
         if (method === 'GET' && !action[2]) return sendJson(req, res, publicAsset(asset));
 
         if (method === 'PATCH' && !action[2]) {
           const body = await readBody(req);
+          asset = getAsset(db, id);
+          if (!asset || asset.deletedAt) return sendJson(req, res, { error: '素材不存在' }, 404);
           const patch = {};
           for (const key of HUMAN_FIELDS) {
             if (Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
@@ -862,14 +897,13 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
             const wanted = Array.isArray(patch.tags) ? patch.tags.map(String) : [];
             patch.tags = pools.reconcile(asset.collection || '', asset.tags || [], wanted).tags;
           }
-          const updated = writeAsset(db, id, patch, { humanFields: HUMAN_FIELDS });
-          // 索引是下游：先把改动落到素材目录（metadata.json / 长文本文件），再回给前端。
-          writeFilesFor(updated, patch);
+          const updated = editAsset(id, patch, HUMAN_FIELDS);
           touch();
           return sendJson(req, res, publicAsset(updated));
         }
 
         if (method === 'POST' && action[2] === 'tidy') {
+          if (asset.deletedAt) return sendJson(req, res, { error: '素材不存在' }, 404);
           // 正文整理：原文留在 body，整理版写 bodyClean（可重跑，原文不丢）。
           if (!asset.body) return sendJson(req, res, { error: '这条素材没有正文' }, 400);
           const provider = pickProvider(readLlmProviders(db));
@@ -895,8 +929,7 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
           try {
             const result = await tidyBody(asset.body, provider, { system: systemPromptFor(skill) });
             const tidyPatch = { bodyClean: result.bodyClean, updatedAt: localIso() };
-            const updated = writeAsset(db, id, tidyPatch);
-            writeFilesFor(updated, tidyPatch);
+            const updated = editAsset(id, tidyPatch);
             touch();
             return sendJson(req, res, {
               bodyClean: result.bodyClean,
@@ -914,6 +947,7 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
         }
 
         if (method === 'POST' && action[2] === 'decompose') {
+          if (asset.deletedAt) return sendJson(req, res, { error: '素材不存在' }, 404);
           // 提示词拆解：原文留在 prompt，拆解写 promptDecomposed（可重跑，原文不丢）。
           // 框架只来自技能，所以没绑拆解技能的集合直接拒绝 —— 不在代码里再抄一份兜底框架。
           if (!asset.prompt) return sendJson(req, res, { error: '这条素材没有提示词' }, 400);
@@ -937,8 +971,7 @@ export function createApi({ db, root, libraryDir, privateDir, eagleDir, poolsDir
           try {
             const result = await decomposePrompt(promptText, provider, buildDecomposeSystem(skill));
             const decomposePatch = { promptDecomposed: result.decomposed, updatedAt: localIso() };
-            const updated = writeAsset(db, id, decomposePatch);
-            writeFilesFor(updated, decomposePatch);
+            const updated = editAsset(id, decomposePatch);
             touch();
             return sendJson(req, res, {
               promptDecomposed: result.decomposed,

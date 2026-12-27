@@ -175,6 +175,8 @@ async function runSpaceTarget(db, target, plat, { libraryDir, cookieFile, maxPag
     imported: report.imported, updated: report.updated,
     subtitleFetched: report.subtitleFetched, subtitleFailed: report.subtitleFailed.length,
     stoppedByRateLimit: report.stoppedByRateLimit,
+    // 列表按发布时间倒序，提前停止时未处理的投稿更旧。保留原水位，重试时由同步器按来源 ID 去重。
+    watermark: report.stoppedByRateLimit ? target.watermark : summary.watermark,
     stale: await tagImported(target, report, { tag: tagAfterImport, now })
   };
 }
